@@ -10,7 +10,12 @@ public final class TimelineDtos {
     private TimelineDtos() {}
 
     public record ClipResponse(UUID id, UUID projectId, UUID trackId, UUID videoId, String videoName, long startMs,
-                               long durationMs, long sourceInMs, long sourceOutMs, int layer, String effectType, Double opacity) {}
+                               long durationMs, long sourceInMs, long sourceOutMs, int layer, String effectType, Double opacity,
+                               double speed, boolean reversed, double volume, List<EffectView> effects) {}
+
+    /** An effect attached to a clip (filters, transitions, audio fades) or carried by a media-less clip (overlay, text). */
+    public record EffectView(UUID id, String type, String kind, String label, com.fasterxml.jackson.databind.JsonNode params,
+                             long startMs, Long endMs) {}
 
     public record TrackResponse(UUID id, String name, String label, TrackType type, int position, boolean muted, boolean locked,
                                 List<ClipResponse> clips) {}

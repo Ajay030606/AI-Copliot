@@ -38,6 +38,9 @@ public class FfmpegService {
         if (version != null && !Files.exists(fireAsset())) {
             Thread.ofVirtual().start(this::generateFire);
         }
+        if (version != null && !Files.exists(smokeAsset())) {
+            Thread.ofVirtual().start(this::generateSmoke);
+        }
     }
 
     public String version() {
@@ -50,6 +53,10 @@ public class FfmpegService {
 
     public Path fireAsset() {
         return Path.of(props.render().assetsDir(), "fire.mp4");
+    }
+
+    public Path smokeAsset() {
+        return Path.of(props.render().assetsDir(), "smoke.mp4");
     }
 
     public boolean hasAudio(Path file) {
@@ -103,6 +110,21 @@ public class FfmpegService {
             log.info("Generated fire overlay asset");
         } catch (Exception e) {
             log.error("Fire asset generation failed", e);
+        }
+    }
+
+    /** Built-in seamless 6 s smoke loop: drifting soft grey clouds on black (for screen blending). */
+    private void generateSmoke() {
+        Path tmp = smokeAsset().resolveSibling("smoke.tmp.mp4");
+        String lum = "clip(70*(sin(X/23+" + W + "*T)+sin(Y/17-2*" + W + "*T)+sin((X-Y)/29+" + W + "*T)+1.6)*(0.25+0.75*Y/H),0,235)";
+        String filter = "color=black:s=320x180:r=30:d=6,format=gray,geq=lum='" + lum + "',gblur=sigma=7,scale=1280:720:flags=bicubic,format=yuv420p";
+        run(List.of(ffmpeg(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", filter, "-c:v", "libx264", "-crf", "24",
+                "-preset", "veryfast", tmp.toString()), 600);
+        try {
+            Files.move(tmp, smokeAsset());
+            log.info("Generated smoke overlay asset");
+        } catch (Exception e) {
+            log.error("Smoke asset generation failed", e);
         }
     }
 

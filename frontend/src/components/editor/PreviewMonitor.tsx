@@ -1,7 +1,8 @@
 import { ChevronFirst, Pause, Play, StepBack, StepForward, Volume2, VolumeX } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { Tip } from "@/components/common/Tip";
-import { FIRE_ASSET_URL } from "@/lib/api";
+import { FIRE_ASSET_URL, SMOKE_ASSET_URL } from "@/lib/api";
+import { EMPTY_LOOK, overlayBox, ProgramLook, textBox } from "@/components/editor/programLook";
 import { timecode } from "@/lib/format";
 
 export interface PreviewHandle { toggle: () => void }
@@ -17,9 +18,10 @@ interface Props {
   onProgramSeek: (ms: number) => void;
   onPlayGap: () => void;
   offsetMs: number;
-  fireOpacity: number | null;
+  look: ProgramLook | null;
   programMs: number;
   onTime: (sec: number, playing: boolean) => void;
+  onPlayingChange?: (playing: boolean) => void;
 }
 
 function useFit(aspect: number) {
@@ -39,7 +41,8 @@ function useFit(aspect: number) {
   return { ref, size };
 }
 
-const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, offsetMs, fireOpacity, programMs, playheadMs, onProgramSeek, onPlayGap, onTime }, handle) {
+const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, look: lookProp, programMs, playheadMs, onProgramSeek, onPlayGap, onTime, onPlayingChange }, handle) {
+  const look = mode === "timeline" && lookProp ? lookProp : EMPTY_LOOK;
   const video = useRef<HTMLVideoElement>(null);
   const { ref, size } = useFit(aspect);
   const [playing, setPlaying] = useState(false);
@@ -48,6 +51,24 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
   const [duration, setDuration] = useState(0);
   const playIntent = useRef(false);
   const timelineMode = mode === "timeline";
+  const frameScale = size.w > 0 ? (size.w - 24) / 1920 : 0.3;
+
+  useEffect(() => { onPlayingChange?.(playing); }, [playing, onPlayingChange]);
+  useEffect(() => {
+    const v = video.current;
+    if (!v) return;
+    v.playbackRate = look.speed;
+    v.volume = Math.max(0, Math.min(1, look.volume));
+  }, [look.speed, look.volume, src]);
+  const filter = [
+    look.bw ? "grayscale(1)" : "",
+    look.blur > 0 ? `blur(${(look.blur * 14 * Math.max(frameScale, 0.2)).toFixed(2)}px)` : "",
+    look.glow > 0 ? `brightness(${(1 + 0.3 * look.glow).toFixed(3)}) saturate(${(1 + 0.35 * look.glow).toFixed(3)})` : "",
+    look.brightness !== 1 ? `brightness(${look.brightness.toFixed(3)})` : "",
+    look.contrast !== 1 ? `contrast(${look.contrast.toFixed(3)})` : "",
+    look.saturate !== 1 ? `saturate(${look.saturate.toFixed(3)})` : "",
+  ].filter(Boolean).join(" ");
+  const hasLayers = look.overlays.length > 0 || look.texts.length > 0;
 
   const toggle = () => {
     const v = video.current;
@@ -86,33 +107,49 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
               ref={video}
               data-testid="preview-video"
               src={src}
-              muted={muted}
+              muted={muted || look.volume <= 0}
               playsInline
               preload="auto"
-              className="h-full w-full object-contain"
+              data-filter={filter || "none"}
+              data-glitch={look.glitch > 0 ? "on" : "off"}
+              className={`h-full w-full object-contain ${look.glitch > 0 ? "gs-glitch" : ""}`}
+              style={{ filter: filter || undefined, opacity: look.opacity, ["--gs-glitch" as string]: look.glitch }}
               onPlay={() => { setPlaying(true); playIntent.current = true; }}
               onPause={(e) => { setPlaying(false); if (!e.currentTarget.ended) playIntent.current = false; }}
               onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
               onTimeUpdate={(e) => { setCurrent(e.currentTarget.currentTime); onTime(e.currentTarget.currentTime, playIntent.current); }}
               onClick={toggle}
             />
-          ) : fireOpacity != null ? null : (
+          ) : hasLayers ? null : (
             <div data-testid="preview-empty" className="flex h-full w-full flex-col items-center justify-center gap-1 text-center">
               <span className="text-[12.5px] text-gs-muted">Nothing to preview</span>
               <span className="text-[11px] text-gs-faint">Select media in the library or a clip on the timeline</span>
             </div>
           )}
-          {fireOpacity != null && (
+          {look.glow > 0 && src && (
+            <div data-testid="preview-glow-layer" className="pointer-events-none absolute inset-0 mix-blend-screen" style={{ opacity: 0.45 * look.glow, background: "radial-gradient(ellipse at center, rgba(255,244,214,0.55), rgba(255,244,214,0) 70%)" }} />
+          )}
+          {look.overlays.map((o) => (
             <video
-              data-testid="preview-fire-overlay"
-              src={FIRE_ASSET_URL}
+              key={o.id}
+              data-testid={o.kind === "fire" ? "preview-fire-overlay" : `preview-${o.kind}-overlay`}
+              src={o.kind === "smoke" ? SMOKE_ASSET_URL : FIRE_ASSET_URL}
               autoPlay
               loop
               muted
               playsInline
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover mix-blend-screen"
-              style={{ opacity: fireOpacity }}
+              className="pointer-events-none absolute object-cover mix-blend-screen"
+              style={{ ...overlayBox(o), opacity: o.opacity }}
             />
+          ))}
+          {look.texts.map((t) => (
+            <div key={t.id} data-testid="preview-text-overlay" className="pointer-events-none absolute px-[4%] font-semibold leading-tight tracking-wide"
+              style={{ ...textBox(t.position), color: t.color, opacity: t.opacity, fontSize: Math.max(8, t.fontSize * frameScale), textShadow: "0 2px 8px rgba(0,0,0,0.55)" }}>
+              {t.text}
+            </div>
+          ))}
+          {look.reversed && src && (
+            <span data-testid="preview-reversed-badge" className="absolute left-2 top-2 rounded-[3px] bg-black/60 px-1.5 py-[1px] text-[10px] text-gs-warn">Reversed · rendered at export</span>
           )}
         </div>
       </div>

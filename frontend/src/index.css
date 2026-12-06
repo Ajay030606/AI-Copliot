@@ -151,3 +151,15 @@ select.gs-input {
   background-position: right 10px center;
 }
 select.gs-input option { background: #22262b; color: #d6d9de; }
+
+/* Glitch effect (preview approximation): RGB jitter + displacement, strength from --gs-glitch (0..1). */
+@keyframes gs-glitch-kf {
+  0%, 100% { transform: translate(0, 0); clip-path: inset(0 0 0 0); }
+  12% { transform: translate(calc(var(--gs-glitch, 0.6) * -16px), calc(var(--gs-glitch, 0.6) * 2px)); }
+  24% { transform: translate(calc(var(--gs-glitch, 0.6) * 14px), 0); clip-path: inset(18% 0 52% 0); }
+  36% { transform: translate(0, 0); clip-path: inset(0 0 0 0); }
+  58% { transform: translate(calc(var(--gs-glitch, 0.6) * 12px), calc(var(--gs-glitch, 0.6) * -3px)); }
+  70% { transform: translate(calc(var(--gs-glitch, 0.6) * -10px), 0); clip-path: inset(62% 0 8% 0); }
+  82% { transform: translate(0, 0); clip-path: inset(0 0 0 0); }
+}
+.gs-glitch { animation: gs-glitch-kf 0.9s steps(1, end) infinite; }

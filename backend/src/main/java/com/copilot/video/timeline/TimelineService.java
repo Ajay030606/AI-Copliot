@@ -58,11 +58,9 @@ public class TimelineService {
     @Transactional(readOnly = true)
     public TimelineResponse getTimeline(UUID projectId, UUID userId) {
         owned(projectId, userId);
-        Map<UUID, Effect> effectByClip = effects.findByProject_IdOrderByStartMsAsc(projectId).stream()
-                .filter(e -> e.getClip() != null)
-                .collect(Collectors.toMap(e -> e.getClip().getId(), e -> e, (a, b) -> a));
+        Map<UUID, List<Effect>> effectByClip = effectsByClip(projectId);
         Map<UUID, List<ClipResponse>> byTrack = clips.findByTrack_Project_IdOrderByStartMsAsc(projectId).stream()
-                .map(c -> toClip(c, effectByClip.get(c.getId())))
+                .map(c -> toClip(c, effectByClip.getOrDefault(c.getId(), List.of())))
                 .collect(Collectors.groupingBy(ClipResponse::trackId));
         List<TrackResponse> trackList = tracks.findByProject_IdOrderByPositionAsc(projectId).stream()
                 .map(t -> new TrackResponse(t.getId(), t.getName(), t.getLabel(), t.getTrackType(), t.getPosition(), t.isMuted(),
@@ -95,7 +93,7 @@ public class TimelineService {
         clip.setSourceInMs(0);
         clip = clips.save(clip);
         history.record(projectId, "Add clip " + video.getOriginalFilename(), before);
-        return toClip(clip, null);
+        return toClip(clip, List.of());
     }
 
     @Transactional
@@ -112,11 +110,12 @@ public class TimelineService {
         Video video = clip.getVideo();
         if (video != null) {
             ensureCompatible(target, video);
-            if (video.getDurationMs() != null && sourceIn + duration > video.getDurationMs()) {
+            if (video.getDurationMs() != null && sourceIn + Math.round(duration * clip.getSpeed()) > video.getDurationMs() + 5) {
                 throw ApiException.badRequest("Trim exceeds the source media length");
             }
-        } else if (target.getTrackType() != TrackType.OVERLAY) {
-            throw ApiException.badRequest("Effect clips stay on the overlay track");
+        } else if (target.getTrackType() != clip.getTrack().getTrackType()) {
+            throw ApiException.badRequest(clip.getTrack().getTrackType() == TrackType.TEXT
+                    ? "Text clips stay on the text track" : "Effect clips stay on the overlay track");
         }
         TimelineState before = history.capture(projectId);
         ensureNoOverlap(target, clip.getId(), start, duration);
@@ -126,15 +125,14 @@ public class TimelineService {
         clip.setDurationMs(duration);
         clip.setSourceInMs(sourceIn);
         clips.save(clip);
-        Effect effect = effects.findByProject_IdOrderByStartMsAsc(projectId).stream()
-                .filter(e -> e.getClip() != null && e.getClip().getId().equals(clip.getId())).findFirst().orElse(null);
-        if (effect != null) {
+        List<Effect> attached = effectsOf(projectId, clip.getId());
+        for (Effect effect : attached) {
             effect.setStartMs(start);
             effect.setEndMs(start + duration);
             effects.save(effect);
         }
-        history.record(projectId, (moved && req.durationMs() == null ? "Move " : "Trim ") + clipName(clip, effect), before);
-        return toClip(clip, effect);
+        history.record(projectId, (moved && req.durationMs() == null ? "Move " : "Trim ") + clipName(clip, attached), before);
+        return toClip(clip, attached);
     }
 
     @Transactional
@@ -147,31 +145,40 @@ public class TimelineService {
             throw ApiException.badRequest("The split point must be inside the clip, at least " + MIN_CLIP_MS + " ms from either edge");
         }
         TimelineState before = history.capture(projectId);
-        Effect effect = effectOf(projectId, clip.getId());
+        List<Effect> attached = effectsOf(projectId, clip.getId());
         TimelineClip right = new TimelineClip();
         right.setTrack(clip.getTrack());
         right.setVideo(clip.getVideo());
         right.setStartMs(atMs);
         right.setDurationMs(clip.getDurationMs() - offset);
-        right.setSourceInMs(clip.getVideo() != null ? clip.getSourceInMs() + offset : 0);
+        right.setSpeed(clip.getSpeed());
+        right.setReversed(clip.isReversed());
+        right.setVolume(clip.getVolume());
+        right.setSourceInMs(clip.getVideo() != null ? clip.getSourceInMs() + Math.round(offset * clip.getSpeed()) : 0);
         right = clips.save(right);
         clip.setDurationMs(offset);
         clips.save(clip);
-        Effect rightEffect = null;
-        if (effect != null) {
+        List<Effect> rightEffects = new ArrayList<>();
+        for (Effect effect : new ArrayList<>(attached)) {
+            String type = effect.getEffectType();
+            boolean tail = EffectNames.FADE_OUT.equals(type) || EffectNames.AUDIO_FADE_OUT.equals(type);
+            boolean head = EffectNames.FADE_IN.equals(type) || EffectNames.AUDIO_FADE_IN.equals(type)
+                    || EffectNames.DISSOLVE.equals(type) || EffectNames.GLITCH_TRANSITION.equals(type);
+            if (tail) { effect.setClip(right); effects.save(effect); attached.remove(effect); rightEffects.add(effect); continue; }
             effect.setEndMs(atMs);
             effects.save(effect);
-            rightEffect = new Effect();
-            rightEffect.setProject(effect.getProject());
-            rightEffect.setClip(right);
-            rightEffect.setEffectType(effect.getEffectType());
-            rightEffect.setParameters(effect.getParameters());
-            rightEffect.setStartMs(atMs);
-            rightEffect.setEndMs(atMs + right.getDurationMs());
-            effects.save(rightEffect);
+            if (head) continue;
+            Effect copy = new Effect();
+            copy.setProject(effect.getProject());
+            copy.setClip(right);
+            copy.setEffectType(type);
+            copy.setParameters(effect.getParameters());
+            copy.setStartMs(atMs);
+            copy.setEndMs(atMs + right.getDurationMs());
+            rightEffects.add(effects.save(copy));
         }
-        history.record(projectId, "Split " + clipName(clip, effect), before);
-        return List.of(toClip(clip, effect), toClip(right, rightEffect));
+        history.record(projectId, "Split " + clipName(clip, attached), before);
+        return List.of(toClip(clip, attached), toClip(right, rightEffects));
     }
 
     /** Replaces the whole clip layout in one validated, undoable step (effects stay attached by clip id). */
@@ -183,6 +190,7 @@ public class TimelineService {
         Map<UUID, Video> videoMap = videos.findByProject_IdOrderByCreatedAtDesc(projectId).stream()
                 .collect(Collectors.toMap(Video::getId, v -> v));
         TimelineState before = history.capture(projectId);
+        Map<UUID, TrackType> typeOfTrack = trackMap.values().stream().collect(Collectors.toMap(TimelineTrack::getId, TimelineTrack::getTrackType));
         Map<UUID, TimelineState.ClipState> existing = before.clips().stream()
                 .collect(Collectors.toMap(TimelineState.ClipState::id, c -> c));
         List<TimelineState.ClipState> next = new ArrayList<>();
@@ -195,15 +203,17 @@ public class TimelineService {
             if (c.videoId() != null) {
                 Video v = Optional.ofNullable(videoMap.get(c.videoId())).orElseThrow(() -> ApiException.notFound("Media"));
                 ensureCompatible(t, v);
-                if (v.getDurationMs() != null && c.sourceInMs() + c.durationMs() > v.getDurationMs()) {
+                double speed = old != null ? old.speedOr1() : 1.0;
+                if (v.getDurationMs() != null && c.sourceInMs() + Math.round(c.durationMs() * speed) > v.getDurationMs() + 5) {
                     throw ApiException.badRequest("A clip exceeds the length of " + v.getOriginalFilename());
                 }
-            } else if (old == null || old.effects().isEmpty() || t.getTrackType() != TrackType.OVERLAY) {
-                throw ApiException.badRequest("Clips without media must be existing effect clips on the overlay track");
+            } else if (old == null || old.effects().isEmpty() || t.getTrackType() != typeOfTrack.get(old.trackId())) {
+                throw ApiException.badRequest("Clips without media must be existing effect or text clips on their own track type");
             }
             List<TimelineState.EffectState> fx = old == null || !id.equals(c.id()) ? List.of() : old.effects().stream()
                     .map(e -> new TimelineState.EffectState(e.id(), e.type(), e.parameters(), c.startMs(), c.startMs() + c.durationMs())).toList();
-            next.add(new TimelineState.ClipState(id, t.getId(), c.videoId(), c.startMs(), c.durationMs(), c.sourceInMs(), fx));
+            next.add(new TimelineState.ClipState(id, t.getId(), c.videoId(), c.startMs(), c.durationMs(), c.sourceInMs(), fx,
+                    old != null ? old.speedOr1() : 1.0, old != null && old.reversedOrFalse(), old != null ? old.volumeOr1() : 1.0));
         }
         for (TimelineTrack t : trackMap.values()) {
             List<TimelineState.ClipState> onTrack = next.stream().filter(c -> c.trackId().equals(t.getId()))
@@ -223,9 +233,14 @@ public class TimelineService {
         return getTimeline(projectId, userId);
     }
 
-    private Effect effectOf(UUID projectId, UUID clipId) {
-        return effects.findByProject_IdOrderByStartMsAsc(projectId).stream()
-                .filter(e -> e.getClip() != null && e.getClip().getId().equals(clipId)).findFirst().orElse(null);
+    private List<Effect> effectsOf(UUID projectId, UUID clipId) {
+        return new ArrayList<>(effects.findByProject_IdOrderByStartMsAsc(projectId).stream()
+                .filter(e -> e.getClip() != null && e.getClip().getId().equals(clipId)).toList());
+    }
+
+    private Map<UUID, List<Effect>> effectsByClip(UUID projectId) {
+        return effects.findByProject_IdOrderByStartMsAsc(projectId).stream().filter(e -> e.getClip() != null)
+                .collect(Collectors.groupingBy(e -> e.getClip().getId()));
     }
 
     @Transactional
@@ -235,7 +250,7 @@ public class TimelineService {
                 .orElseThrow(() -> ApiException.notFound("Clip"));
         ensureUnlocked(clip.getTrack());
         TimelineState before = history.capture(projectId);
-        String name = clip.getVideo() != null ? clip.getVideo().getOriginalFilename() : "effect";
+        String name = clipName(clip, effectsOf(projectId, clipId));
         effects.deleteAll(effects.findByProject_IdOrderByStartMsAsc(projectId).stream()
                 .filter(e -> e.getClip() != null && e.getClip().getId().equals(clipId)).toList());
         clips.delete(clip);
@@ -284,23 +299,34 @@ public class TimelineService {
         if (track.isLocked()) throw new ApiException(HttpStatus.CONFLICT, "Track " + track.getName() + " is locked");
     }
 
-    private Double opacity(Effect e) {
+    private com.fasterxml.jackson.databind.JsonNode params(Effect e) {
         try {
-            return mapper.readTree(e.getParameters()).path("opacity").asDouble(1.0);
+            return mapper.readTree(e.getParameters());
         } catch (Exception ex) {
-            return 1.0;
+            return mapper.createObjectNode();
         }
     }
 
-    private static String clipName(TimelineClip c, Effect e) {
-        return c.getVideo() != null ? c.getVideo().getOriginalFilename() : e != null ? e.getEffectType() : "clip";
+    /** The effect that defines a media-less clip (overlay, adjustment or text). */
+    private static Effect primary(TimelineClip c, List<Effect> fx) {
+        return c.getVideo() != null || fx.isEmpty() ? null : fx.get(0);
     }
 
-    private ClipResponse toClip(TimelineClip c, Effect e) {
+    private static String clipName(TimelineClip c, List<Effect> fx) {
+        Effect p = primary(c, fx);
+        return c.getVideo() != null ? c.getVideo().getOriginalFilename() : p != null ? EffectNames.label(p.getEffectType()) : "clip";
+    }
+
+    private ClipResponse toClip(TimelineClip c, List<Effect> fx) {
         Video v = c.getVideo();
+        Effect p = primary(c, fx);
+        String name = v != null ? v.getOriginalFilename() : p == null ? null
+                : EffectNames.TEXT.equals(p.getEffectType()) ? params(p).path("text").asText("Text") : EffectNames.label(p.getEffectType());
+        Double opacity = p != null ? params(p).path("opacity").asDouble(1.0) : null;
+        List<EffectView> views = fx.stream().map(e -> new EffectView(e.getId(), e.getEffectType(), EffectNames.kind(e.getEffectType()),
+                EffectNames.label(e.getEffectType()), params(e), e.getStartMs(), e.getEndMs())).toList();
         return new ClipResponse(c.getId(), c.getTrack().getProject().getId(), c.getTrack().getId(), v != null ? v.getId() : null,
-                v != null ? v.getOriginalFilename() : e != null ? EffectNames.label(e.getEffectType()) : null,
-                c.getStartMs(), c.getDurationMs(), c.getSourceInMs(), c.getSourceInMs() + c.getDurationMs(), c.getTrack().getPosition(),
-                e != null ? e.getEffectType() : null, e != null ? opacity(e) : null);
+                name, c.getStartMs(), c.getDurationMs(), c.getSourceInMs(), c.getSourceInMs() + c.sourceSpanMs(), c.getTrack().getPosition(),
+                p != null ? p.getEffectType() : null, opacity, c.getSpeed(), c.isReversed(), c.getVolume(), views);
     }
 }

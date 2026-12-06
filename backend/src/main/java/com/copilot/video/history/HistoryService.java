@@ -40,13 +40,13 @@ public class HistoryService {
                         rs.getString("effect_type"), rs.getString("p"), rs.getLong("start_ms"), (Long) rs.getObject("end_ms"))),
                 projectId).stream().collect(Collectors.groupingBy(Map.Entry::getKey, Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
         List<ClipState> clips = jdbc.query(
-                "SELECT c.id, c.track_id, c.video_id, c.start_ms, c.duration_ms, c.source_in_ms FROM timeline_clips c "
+                "SELECT c.id, c.track_id, c.video_id, c.start_ms, c.duration_ms, c.source_in_ms, c.speed, c.reversed, c.volume FROM timeline_clips c "
                         + "JOIN timeline_tracks t ON t.id = c.track_id WHERE t.project_id = ? ORDER BY c.start_ms",
                 (rs, i) -> {
                     UUID id = rs.getObject("id", UUID.class);
                     return new ClipState(id, rs.getObject("track_id", UUID.class), rs.getObject("video_id", UUID.class),
                             rs.getLong("start_ms"), rs.getLong("duration_ms"), rs.getLong("source_in_ms"),
-                            effects.getOrDefault(id, List.of()));
+                            effects.getOrDefault(id, List.of()), rs.getDouble("speed"), rs.getBoolean("reversed"), rs.getDouble("volume"));
                 }, projectId);
         return new TimelineState(tracks, clips);
     }
@@ -103,8 +103,9 @@ public class HistoryService {
         }
         for (ClipState c : state.clips()) {
             if (!tracks.contains(c.trackId()) || (c.videoId() != null && !videos.contains(c.videoId()))) continue;
-            jdbc.update("INSERT INTO timeline_clips (id, track_id, video_id, start_ms, duration_ms, source_in_ms, created_at, updated_at) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", c.id(), c.trackId(), c.videoId(), c.startMs(), c.durationMs(), c.sourceInMs(), now, now);
+            jdbc.update("INSERT INTO timeline_clips (id, track_id, video_id, start_ms, duration_ms, source_in_ms, speed, reversed, volume, created_at, updated_at) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", c.id(), c.trackId(), c.videoId(), c.startMs(), c.durationMs(), c.sourceInMs(),
+                    c.speedOr1(), c.reversedOrFalse(), c.volumeOr1(), now, now);
             for (EffectState e : c.effects()) {
                 jdbc.update("INSERT INTO effects (id, project_id, clip_id, effect_type, parameters, start_ms, end_ms, created_at, updated_at) "
                         + "VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?)", e.id(), projectId, c.id(), e.type(), e.parameters(), e.startMs(), e.endMs(), now, now);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage, eventsSocketUrl, tokenStore } from "@/lib/api";
-import type { ClipPatch, EditingCommand, ExportJob, HistoryStatus, Media, Project, ProjectVersion, Timeline } from "@/lib/types";
+import type { ClipPatch, EditOperation, EditingCommand, ExportJob, HistoryStatus, Media, Project, ProjectVersion, Timeline } from "@/lib/types";
 
 export interface Upload {
   key: string;
@@ -185,11 +185,37 @@ export function useEditorData(projectId: string) {
     }
   }, [projectId, reloadTimeline]);
 
-  const sendCommand = useCallback(async (text: string) => {
-    const c = await api.sendCommand(projectId, text);
+  const sendCommand = useCallback(async (text: string, selectedClipId: string | null, model: string | null) => {
+    const c = await api.sendCommand(projectId, { text, selectedClipId, model });
     setCommands((list) => [...list, c]);
-    if (c.status === "APPLIED") await reloadTimeline();
+    return c;
+  }, [projectId]);
+
+  const decideCommand = useCallback(async (id: string, approve: boolean) => {
+    try {
+      const c = await (approve ? api.approveCommand(projectId, id) : api.rejectCommand(projectId, id));
+      setCommands((list) => list.map((x) => (x.id === id ? c : x)));
+      if (c.status === "APPLIED") await reloadTimeline();
+      else if (c.status === "FAILED") toast.error(c.statusMessage ?? "Edit could not be applied");
+      return c;
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not update the proposal"));
+      return null;
+    }
   }, [projectId, reloadTimeline]);
+
+  /** Manual edits (effects library, inspector) through the same validated operation engine. */
+  const applyEdits = useCallback(async (operations: EditOperation[], label?: string) => {
+    try {
+      const r = await api.applyEdits(projectId, operations, label);
+      setTimeline(r.timeline);
+      setHistory(await api.history(projectId));
+      return r;
+    } catch (e) {
+      toast.error(errorMessage(e, "Edit failed"));
+      return null;
+    }
+  }, [projectId]);
 
   const saveVersion = useCallback(async () => {
     try {
@@ -203,7 +229,7 @@ export function useEditorData(projectId: string) {
 
   return {
     project, media, timeline, commands, versions, uploads, notFound, history, exports: exportsList, socketOpen,
-    streamUrl, uploadFiles, dismissUpload, splitClip, deleteMedia, addClip, updateClip, deleteClip, updateTrack, sendCommand, saveVersion,
+    streamUrl, uploadFiles, dismissUpload, splitClip, deleteMedia, addClip, updateClip, deleteClip, updateTrack, sendCommand, decideCommand, applyEdits, saveVersion,
     undo: () => undoRedo("undo"), redo: () => undoRedo("redo"), startExport,
   };
 }

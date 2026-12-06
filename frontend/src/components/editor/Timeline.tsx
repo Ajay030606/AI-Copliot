@@ -50,7 +50,7 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
   const canDrop = (c: Clip, trackId: string) => {
     const t = timeline.tracks.find((x) => x.id === trackId);
     if (!t || t.locked) return false;
-    if (c.effectType) return t.type === "OVERLAY";
+    if (!c.videoId) return t.type === (c.effectType === "text.title" ? "TEXT" : "OVERLAY");
     const m = c.videoId ? mediaById.get(c.videoId) : undefined;
     if (!m) return false;
     return m.contentType.startsWith("audio/") ? t.type === "AUDIO" : t.type === "VIDEO" || t.type === "OVERLAY";
@@ -75,7 +75,7 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
     const m = mediaById.get(id);
     if (!m) return;
     if (track.locked) { toast.error(`Track ${track.name} is locked`); return; }
-    if (!acceptsMedia(track, m)) { toast.error(track.type === "TEXT" ? "Text tracks hold titles — not available yet" : `${track.name} only accepts video`); return; }
+    if (!acceptsMedia(track, m)) { toast.error(track.type === "TEXT" ? "Text tracks hold titles — add one from Effects › Title or the AI Copilot" : `${track.name} only accepts video`); return; }
     onDropMedia(track.id, id, msFromEvent(e, e.currentTarget));
   };
 
@@ -229,13 +229,13 @@ function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSe
         latest = { ...latest, startMs: Math.round(start), trackId };
         onGhost(trackId !== clip.trackId ? { trackId, startMs: latest.startMs, durationMs: clip.durationMs } : null);
       } else if (mode === "trim-l") {
-        const minD = isEffect ? -clip.startMs : Math.max(-clip.sourceInMs, -clip.startMs);
+        const minD = isEffect ? -clip.startMs : Math.max(-clip.sourceInMs / clip.speed, -clip.startMs);
         const newStart = snap(clip.startMs + Math.min(clip.durationMs - MIN_MS, Math.max(minD, d)));
         const delta = Math.min(clip.durationMs - MIN_MS, Math.max(minD, newStart - clip.startMs));
         latest = { ...latest, startMs: Math.round(clip.startMs + delta), durationMs: Math.round(clip.durationMs - delta),
-          sourceInMs: isEffect ? 0 : Math.round(clip.sourceInMs + delta) };
+          sourceInMs: isEffect ? 0 : Math.max(0, Math.round(clip.sourceInMs + delta * clip.speed)) };
       } else {
-        const max = sourceMs != null ? sourceMs - clip.sourceInMs : Number.MAX_SAFE_INTEGER;
+        const max = sourceMs != null ? (sourceMs - clip.sourceInMs) / clip.speed : Number.MAX_SAFE_INTEGER;
         const end = snap(clip.startMs + clip.durationMs + d);
         latest = { ...latest, durationMs: Math.round(Math.min(max, Math.max(MIN_MS, end - clip.startMs))) };
       }
@@ -251,8 +251,15 @@ function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSe
     window.addEventListener("mouseup", onUp);
   };
 
-  const tone = isEffect
-    ? "bg-[#4a2e1f] border-[#c98a4b]/80 text-[#f0c9a2]"
+  const isText = clip.effectType === "text.title";
+  const isSmoke = clip.effectType === "overlay.smoke";
+  const isAdjust = isEffect && !isText && !clip.effectType?.startsWith("overlay.");
+  const fxBadges = clip.effects.filter((e) => clip.videoId || e !== clip.effects[0]);
+  const hasFade = (k: string) => clip.effects.some((e) => e.type === k);
+  const tone = isText ? "bg-[#353247] border-[#8b84b8]/80 text-[#d6d2ef]"
+    : isSmoke ? "bg-[#33373c] border-[#8a929b]/80 text-[#d3d8dd]"
+    : isAdjust ? "bg-[#2d3a33] border-[#8fae98]/80 text-[#cfe0d4]"
+    : isEffect ? "bg-[#4a2e1f] border-[#c98a4b]/80 text-[#f0c9a2]"
     : isAudio ? "bg-[#26323a] border-[#3d5560] text-[#9fb6bd]"
     : track.type === "OVERLAY" ? "bg-[#2f4a47] border-[#6aa59f]/70 text-[#c3dcd8]" : "bg-gs-tealdeep border-gs-teal/80 text-[#c3dcd8]";
   return (
@@ -265,10 +272,16 @@ function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSe
       style={{ left: (view.startMs / 1000) * pxPerSec, width: Math.max(4, (view.durationMs / 1000) * pxPerSec) }}
     >
       {isAudio && <div className="absolute inset-x-0 bottom-0 top-3 opacity-40 [background:repeating-linear-gradient(90deg,#5e9a94_0_1px,transparent_1px_3px)] [mask-image:linear-gradient(to_bottom,transparent,black_30%,black_70%,transparent)]" />}
-      {isEffect && <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-[#c98a4b]/35 to-transparent" />}
+      {isEffect && !isText && <div className={`absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t ${isSmoke ? "from-[#8a929b]/30" : isAdjust ? "from-[#8fae98]/30" : "from-[#c98a4b]/35"} to-transparent`} />}
+      {(hasFade("transition.fade_in") || hasFade("transition.dissolve") || hasFade("transition.glitch")) && <div data-testid={`clip-transition-in-${clip.id}`} className="pointer-events-none absolute bottom-0 left-0 top-0 w-3 bg-gradient-to-r from-black/60 to-transparent" />}
+      {hasFade("transition.fade_out") && <div data-testid={`clip-transition-out-${clip.id}`} className="pointer-events-none absolute bottom-0 right-0 top-0 w-3 bg-gradient-to-l from-black/60 to-transparent" />}
       <div className="pointer-events-none relative truncate px-2 pt-[3px] text-[10.5px] font-medium">
-        {clip.videoName ?? "Clip"}{isEffect && clip.opacity != null ? ` · ${Math.round(clip.opacity * 100)}%` : ""}
+        {isText ? `T · ${clip.videoName ?? "Text"}` : clip.videoName ?? "Clip"}{isEffect && !isText && clip.opacity != null && clip.effectType?.startsWith("overlay.") ? ` · ${Math.round(clip.opacity * 100)}%` : ""}
         <span className="ml-1.5 font-mono text-[9.5px] opacity-70">{(view.durationMs / 1000).toFixed(1)}s</span>
+        {clip.speed !== 1 && <span data-testid={`clip-speed-${clip.id}`} className="ml-1.5 rounded-[2px] bg-black/30 px-1 font-mono text-[9px]">{clip.speed}×</span>}
+        {clip.reversed && <span className="ml-1 rounded-[2px] bg-black/30 px-1 font-mono text-[9px]">◀ rev</span>}
+        {clip.videoId && clip.volume !== 1 && <span data-testid={`clip-volume-${clip.id}`} className="ml-1 rounded-[2px] bg-black/30 px-1 font-mono text-[9px]">{clip.volume === 0 ? "muted" : `vol ${Math.round(clip.volume * 100)}%`}</span>}
+        {fxBadges.length > 0 && <span data-testid={`clip-fx-${clip.id}`} className="ml-1 rounded-[2px] bg-black/30 px-1 font-mono text-[9px]">fx {fxBadges.map((e) => e.kind.replace("_", " ")).join(", ")}</span>}
       </div>
       {draft && <div className="pointer-events-none absolute bottom-0.5 left-2 font-mono text-[9.5px] opacity-80">{shortTime(draft.startMs)} · {(draft.durationMs / 1000).toFixed(2)}s</div>}
       {!track.locked && (

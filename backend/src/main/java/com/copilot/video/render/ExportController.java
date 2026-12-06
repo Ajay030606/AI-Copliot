@@ -67,4 +67,12 @@ public class ExportController {
                 .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
                 .body(new FileSystemResource(ffmpeg.fireAsset()));
     }
+
+    @GetMapping("/assets/smoke")
+    public ResponseEntity<Resource> smokeAsset() {
+        if (!Files.exists(ffmpeg.smokeAsset())) throw ApiException.notFound("Smoke asset");
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("video/mp4"))
+                .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
+                .body(new FileSystemResource(ffmpeg.smokeAsset()));
+    }
 }

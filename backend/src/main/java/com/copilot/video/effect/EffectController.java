@@ -24,18 +24,19 @@ public class EffectController {
 
     public record EffectResponse(UUID id, UUID clipId, String type, String parameters, long startMs, Long endMs) {}
 
-    /** Planned effects; none are renderable until the FFmpeg/effects engine is built. */
+    /** Effects library: every entry can be added from the Effects panel or through an AI command. */
     private static final List<EffectDefinition> CATALOG = List.of(
-            new EffectDefinition("overlay.fire", "Fire Overlay", "Overlays", "Generated fire layer (screen blend) — via AI Copilot", true),
-            new EffectDefinition("overlay.smoke", "Smoke Overlay", "Overlays", "Drifting smoke layer", false),
-            new EffectDefinition("overlay.light-leak", "Light Leak", "Overlays", "Film-style light leak", false),
-            new EffectDefinition("transition.glitch", "Glitch", "Transitions", "Digital glitch between clips", false),
-            new EffectDefinition("transition.crossfade", "Cross Dissolve", "Transitions", "Standard opacity crossfade", false),
-            new EffectDefinition("transition.whip", "Whip Pan", "Transitions", "Motion-blurred whip transition", false),
-            new EffectDefinition("color.cinematic", "Cinematic Grade", "Color", "Teal/orange film grade with letterbox", false),
-            new EffectDefinition("color.mono", "Monochrome", "Color", "Black and white conversion", false),
-            new EffectDefinition("text.glow", "Glowing Title", "Text", "Title text with soft bloom", false),
-            new EffectDefinition("text.lower-third", "Lower Third", "Text", "Name and caption strap", false));
+            new EffectDefinition("fire", "Fire Overlay", "Overlays", "Generated fire layer, screen blend · opacity, position", true),
+            new EffectDefinition("smoke", "Smoke Overlay", "Overlays", "Drifting smoke layer, screen blend · opacity, position", true),
+            new EffectDefinition("glitch", "Glitch", "Filters", "RGB jitter / displacement · intensity", true),
+            new EffectDefinition("glow", "Glow", "Filters", "Soft bloom on highlights · intensity", true),
+            new EffectDefinition("blur", "Blur", "Filters", "Gaussian blur · intensity", true),
+            new EffectDefinition("bw", "Black & White", "Filters", "Monochrome conversion", true),
+            new EffectDefinition("fade_in", "Fade In", "Transitions", "Fade from black at the clip start", true),
+            new EffectDefinition("fade_out", "Fade Out", "Transitions", "Fade to black at the clip end", true),
+            new EffectDefinition("cross_dissolve", "Cross Dissolve", "Transitions", "Blend between two touching clips", true),
+            new EffectDefinition("glitch_transition", "Glitch Transition", "Transitions", "Glitch burst across a cut", true),
+            new EffectDefinition("text", "Title", "Text", "Text overlay on T1 · content, colour, size, position", true));
 
     @GetMapping("/effects/catalog")
     public List<EffectDefinition> catalog() {

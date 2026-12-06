@@ -4,6 +4,12 @@ set -euo pipefail
 ENV_FILE="${ENV_FILE:-/app/backend/.env}"
 set -a; source "$ENV_FILE"; set +a
 
+# Preview pods can lose apt-installed packages on restart: reinstall PostgreSQL/FFmpeg if missing (idempotent).
+if [ ! -x "$PG_HOME/bin/initdb" ] || ! command -v ffmpeg >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql ffmpeg >/dev/null 2>&1 || true
+  /etc/init.d/postgresql stop >/dev/null 2>&1 || true
+fi
+
 PG_USER_OS=pgrun
 DB_NAME_PG="${DB_URL##*/}"
 

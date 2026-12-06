@@ -101,3 +101,41 @@
 #====================================================================================================
 # Testing Data - Main Agent and testing sub agent both should log testing data below this section
 #====================================================================================================
+user_problem_statement: "Contributor 1 — AI editing commands + basic effects engine on the existing React/TS + Java Spring Boot + PostgreSQL video editor. Natural-language command -> AI (Claude Opus 5.5 / Sonnet 5.5 / GPT 6 Luna via Emergent proxy, rule-based fallback) -> structured JSON operations -> validation (dry run) -> proposed edit -> user approval -> timeline update -> DB save. Clip edits (trim start/end/range, split, merge, delete, duplicate, move, speed, reverse), effects (fire, smoke, glitch, glow, blur, B&W, brightness/contrast/saturation, opacity, remove), transitions (fade in/out, cross dissolve, glitch), text (add/change content/colour/size/position/duration), audio (add music, volume, mute original, fade in/out, remove). Undo/redo, persistence, follow-up commands. No FFmpeg export work."
+
+backend:
+  - task: "AI command proposal/approve/reject workflow + EditEngine operations"
+    implemented: true
+    working: true
+    file: "backend/src/main/java/com/copilot/video/ai/{EditEngine,CommandInterpreter,RuleBasedParser,EditOperation,EditController}.java, command/CommandController.java"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: true
+          agent: "main"
+          comment: "POST /api/projects/{id}/commands {text, selectedClipId?, model?} -> PROPOSED|NEEDS_CLARIFICATION|UNSUPPORTED|FAILED (timeline unchanged). POST .../commands/{cid}/approve applies as one undo step -> APPLIED; .../reject -> REJECTED. POST /api/projects/{id}/edits {operations:[...]} applies manual edits immediately. GET /api/ai/models. Smoke-tested with rules, claude-opus-5-5 and gpt-6-luna (tests/ai_edit_smoke.py)."
+
+frontend:
+  - task: "AI Copilot panel (model picker, proposal cards Apply/Discard, clarifications), effects library Add, Inspector controls, preview of effects/text/overlays/speed/volume"
+    implemented: true
+    working: true
+    file: "frontend/src/components/editor/{AssistantPanel,EffectsPanel,Inspector,PreviewMonitor,Timeline,AudioBed,programLook}.tsx, pages/Editor.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: true
+          agent: "main"
+          comment: "Screenshot verified: select clip -> 'Make this clip black and white and add a fade in' -> proposal -> Apply edit -> preview turns B&W, clip shows 'fx bw, fade in' badge."
+
+test_plan:
+  current_focus:
+    - "AI command proposal/approve/reject workflow + EditEngine operations"
+    - "AI Copilot panel (model picker, proposal cards Apply/Discard, clarifications), effects library Add, Inspector controls, preview of effects/text/overlays/speed/volume"
+  test_all: false
+  test_priority: "high_first"
+
+agent_communication:
+    - agent: "main"
+      message: "Credentials in /app/memory/test_credentials.md (demo@copilot.dev / Demo!2345). Demo project 'Copilot demo' has sample.mp4 + sample2.mp4 on V1 and music.mp3 in the library."

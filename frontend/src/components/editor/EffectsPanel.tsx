@@ -1,4 +1,4 @@
-import { Blend, Flame, Palette, Search, Type } from "lucide-react";
+import { Blend, Flame, Palette, Plus, Search, Type } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import type { EffectDefinition } from "@/lib/types";
@@ -6,11 +6,16 @@ import type { EffectDefinition } from "@/lib/types";
 const ICONS: Record<string, React.ReactElement> = {
   Overlays: <Flame size={13} strokeWidth={1.6} />,
   Transitions: <Blend size={13} strokeWidth={1.6} />,
-  Color: <Palette size={13} strokeWidth={1.6} />,
+  Filters: <Palette size={13} strokeWidth={1.6} />,
   Text: <Type size={13} strokeWidth={1.6} />,
 };
 
-export default function EffectsPanel() {
+interface Props {
+  onAdd: (kind: string) => void;
+  targetLabel: string | null;
+}
+
+export default function EffectsPanel({ onAdd, targetLabel }: Props) {
   const [catalog, setCatalog] = useState<EffectDefinition[] | null>(null);
   const [q, setQ] = useState("");
 
@@ -38,20 +43,22 @@ export default function EffectsPanel() {
           <div key={cat} className="mb-2">
             <div className="gs-label px-2 pb-1 pt-2">{cat}</div>
             {items.map((e) => (
-              <div key={e.type} data-testid={`effect-item-${e.type}`} title={e.description} className="flex items-center gap-2.5 rounded-[4px] px-2 py-1.5 text-gs-muted">
+              <div key={e.type} data-testid={`effect-item-${e.type}`} title={e.description} className="flex items-center gap-2.5 rounded-[4px] px-2 py-1.5 text-gs-muted hover:bg-gs-raised/50">
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[3px] border border-gs-line bg-gs-bg text-gs-faint">{ICONS[cat]}</span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[12.5px] text-gs-muted">{e.name}</div>
                   <div className="truncate text-[10.5px] text-gs-faint">{e.description}</div>
                 </div>
-                {e.available ? <span className="rounded-[3px] border border-gs-teal/50 px-1.5 py-[1px] text-[9.5px] uppercase tracking-wider text-gs-teal">Ready</span> : <span className="rounded-[3px] border border-gs-line px-1.5 py-[1px] text-[9.5px] uppercase tracking-wider text-gs-faint">Planned</span>}
+                {e.available ? (
+                  <button data-testid={`effect-add-${e.type}`} onClick={() => onAdd(e.type)} title="Add to timeline" className="gs-icon-btn h-6 w-6 border border-gs-line"><Plus size={12} /></button>
+                ) : <span className="rounded-[3px] border border-gs-line px-1.5 py-[1px] text-[9.5px] uppercase tracking-wider text-gs-faint">Planned</span>}
               </div>
             ))}
           </div>
         ))}
       </div>
       <div className="border-t border-gs-line px-3 py-2 text-[11px] leading-snug text-gs-faint">
-        Fire Overlay is available through the AI Copilot. The others are planned.
+        {targetLabel ? <>Filters and transitions go on <span className="text-gs-muted">{targetLabel}</span>; overlays cover its range.</> : "Select a video clip to apply filters/transitions to it. Otherwise overlays and filters are placed on V3 at the playhead (5 s)."} Also available through the AI Copilot.
       </div>
     </div>
   );
