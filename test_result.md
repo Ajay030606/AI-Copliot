@@ -239,6 +239,23 @@ frontend:
         - working: "NA"
           agent: "main"
           comment: "Applied minimal stability fixes: Content Assistant now uses one panel-level scroller and automatically brings results into view; default editor/timeline and Inspector/Assistant splits give Inspector more usable space; disabled the failing preview WebSocket path and use the existing 2-second export polling fallback, removing JWT query URLs and repeated console errors. ESLint is clean; production build succeeds with only pre-existing hook warnings."
+  - task: "Embedded preview authentication routing"
+    implemented: true
+    working: "NA"
+    file: "frontend/.env, backend/.env"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: false
+          agent: "user"
+          comment: "Screenshot showed Sign in inside the speak-to-edit-1--07bjhe29 embedded preview returning 'Cannot reach the backend service'."
+        - working: "NA"
+          agent: "main"
+          comment: "Root cause: frontend API URL and CORS allowed only the UUID preview host used by previous automation, while the user's embedded preview origin is speak-to-edit-1--07bjhe29.preview.emergentagent.com. Updated frontend runtime URL to the active preview and made Spring CORS accept preview host aliases; restarted backend/frontend cleanly. Needs browser verification on the exact embedded-preview host."
+        - working: true
+          agent: "testing"
+          comment: "REAL Chromium 1920x1080 on exact host https://speak-to-edit-1--07bjhe29.preview.emergentagent.com, no mocks, no code/config changed. Login demo@copilot.dev: POST https://speak-to-edit-1--07bjhe29.preview.emergentagent.com/api/auth/login -> 200 (same-origin), ACAO = same host, token avc_token set, dashboard rendered, NO 'Cannot reach the backend service' banner (login-error absent). Logout -> /login. Register via UI (verify.preview.1796586519@example.com): POST .../api/auth/register -> 201 same host, ACAO = same host, token set, dashboard rendered ('Signed in as Verify Preview', system status all UP). GET /api/health and /api/projects all 200 (ACAO *) on same host. requestfailed: none; console errors: none (only PostHog bot-filter warnings). Screenshots: /app/.screenshots/dashboard_login_success.jpeg, /app/.screenshots/dashboard_register_success.jpeg. Test account appended to test_credentials.md."
 
 test_plan:
   current_focus:
@@ -312,3 +329,6 @@ agent_communication:
     Request: POST https://86022851-b9e9-4bb6-94cd-9de9738ad7a7.preview.emergentagent.com/api/auth/register -> 201 (same-origin; correct REACT_APP_BACKEND_URL + /api). Response ACAO = the preview origin (no CORS error). No requestfailed events; no register-error banner ('Cannot reach the backend service' never shown). Console: only PostHog bot-filter warning + React DevTools info; zero errors/pageerrors. localStorage avc_token set; navigated to '/' and dashboard rendered ('Signed in as Restart Conn', Projects 0, System status all UP: Spring Boot 3.5.3, Java 21.0.13.1, PostgreSQL 15.20, 6 migrations, FFmpeg 5.1.9, claude-sonnet-5-5). Follow-up GET /api/health and /api/projects -> 200.
     Logout (sidebar-logout-button) -> /login, token cleared, '/' redirects to /login. Login with same account -> POST /api/auth/login 200 twice (login before and after logout), token set, dashboard shown, zero console errors.
     Interpretation: the user's error string comes from api.ts errorMessage() when axios gets no HTTP response (backend still starting after restart: connection refused/502 from ingress; 502/503/504 map to a different 'server is starting up' message, so a no-response/network error occurred during the restart window). Currently backend is healthy; likely a transient startup-window issue, not a code defect. Test account added to /app/memory/test_credentials.md (demo credentials untouched). Account cannot be deleted (no delete-account API); it is a TEST account.
+
+    - agent: "testing"
+      message: "Embedded preview auth verified on exact speak-to-edit-1--07bjhe29 host: login POST 200, register POST 201, same-origin, ACAO matches origin, token set, dashboard loads, health/projects 200, zero failed requests/console errors, no 'Cannot reach the backend service' banner. Screenshots /app/.screenshots/dashboard_login_success.jpeg and dashboard_register_success.jpeg. New test account appended to test_credentials.md. No code changed."
