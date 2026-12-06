@@ -1,0 +1,35 @@
+{
+  "summary": "Retested the login and create-account bug against the public URL after the start-postgres.sh fix. The backend is UP (no 502s). Backend: 12/12 auth pytest tests pass. They cover demo login, wrong password (401 'Invalid email or password'), unknown email (401), uppercase email login, bad payload (400), register (201) then /me and login, duplicate register with an uppercase email (409 'An account with this email already exists'), short password (400), empty display name (400), /me without a token (401), project list with a token (contains 'Copilot demo'), and the CORS preflight for the current host. UI: all requested flows pass. Login with a wrong password shows the inline error; login with demo@copilot.dev lands on the dashboard; reloading keeps the session; the Open button opens /projects/65d6ea73-... with Copilot demo media, timeline and inspector loaded, and it stays open after reload; logout goes to /login. On /register, a short password shows a client-side error; a new email lands logged in on an empty dashboard ('Signed in as TEST_UI User') and survives reload; registering the same email again shows 'An account with this email already exists'. The only failed API calls were the expected 401 and 409.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/auth/login", "issue": "An email with leading or trailing spaces fails @Email validation (400) before normalize() trims it. The UI is not affected because the browser's type=email input trims the value; only direct API clients are."},
+      {"endpoint": "/api/auth/login", "issue": "The lockout counts failures per email only: 5 wrong passwords lock the account for 15 minutes, so anyone can lock out demo@copilot.dev. The counter is in memory and resets when the backend restarts."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Dashboard", "issues": ["Clicking a project name or row does nothing; only the Open button opens the editor (UX nicety)"]}
+    ]
+  },
+  "test_report_links": ["/app/tests/api/test_auth_regression.py", "/app/test_reports/pytest/auth_regression.xml"],
+  "action_items": [
+    "Optional: trim the email before validation (or relax @Email) in LoginRequest/RegisterRequest",
+    "Optional: also limit login failures by IP, or use a softer backoff, so the demo account cannot be locked by others",
+    "Optional: AuthPage hardcodes testid strings instead of importing LOGIN/REGISTER from constants/testIds/auth.js; REGISTER.passwordConfirmInput is defined, but the page has no confirm field"
+  ],
+  "critical_code_review_comments": [
+    "The AuthService and AuthPage logic is sound: emails are lowercased, a duplicate returns 409, the 8-character minimum is enforced on both client and server, and errors are shown through errorMessage().",
+    "The recurring root cause is environmental (PostgreSQL binaries missing after a pod restart, and CORS_ORIGINS in an earlier iteration). CORS_ORIGINS now includes the current preview host and wildcards."
+  ],
+  "updated_files": ["/app/tests/api/test_auth_regression.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created two test accounts: test_<hex>@example.com (pytest, display name TEST_User) and test_ui_1897bb94@example.com (UI, display name TEST_UI User). The app has no user-delete endpoint, so they could not be removed. No seed data was modified.",
+  "test_credentials": "demo@copilot.dev / Demo!2345 (from /app/memory/test_credentials.md). It works.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run the auth regression with: cd /app/tests/api && python -m pytest -q test_auth_regression.py -p no:cacheprovider -p no:xdist (about 4 s). On the dashboard, open a project with the [data-testid^=project-open-button-] button inside the row; clicking the name does nothing. Auth testids: login-form, login-email-input, login-password-input, login-submit-button, login-error, and the register-* equivalents, plus sidebar-logout-button. If you see 502s, check scripts/start-postgres.sh and the backend logs. If you see 403 'Invalid CORS request', check CORS_ORIGINS.",
+  "rca of the issue": "The reported login/register failure was a backend outage (502), not an auth logic bug. The main agent's RCA: after a pod restart the PostgreSQL binaries were missing, start-postgres.sh aborted and Spring Boot never started. The retrying install loop fixes it. Verified now: all auth endpoints respond correctly through the public ingress."
+}
