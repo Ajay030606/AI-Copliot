@@ -393,7 +393,7 @@ export default function Editor() {
                 <Panel defaultSize={56} minSize={25} className="flex flex-col bg-gs-panel">
                   <PanelHeader tabs={[{ id: "copilot", label: "AI Copilot" }]} active="copilot" onChange={() => {}} />
                   <div className="min-h-0 flex-1">
-                    <AssistantPanel commands={commands} selectedLabel={selectedLabel} onSend={stableSend} onDecide={stableDecide} />
+                    <AssistantPanel projectId={projectId} commands={commands} selectedLabel={selectedLabel} onSend={stableSend} onDecide={stableDecide} />
                   </div>
                 </Panel>
               </PanelGroup>

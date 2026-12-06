@@ -1,7 +1,7 @@
 import axios, { AxiosError } from "axios";
 import type {
   AiModel, AuthResponse, Clip, EditOperation, EditResult, ClipPatch, EditingCommand, ExportJob, HistoryStatus, EffectDefinition, Health, Media, Project, ProjectInput,
-  ProjectVersion, Timeline, Track, Transcript, User,
+  ProjectVersion, Timeline, Track, Transcript, User, VoiceCommandTranscript,
 } from "@/lib/types";
 
 export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL as string;
@@ -93,6 +93,11 @@ export const api = {
     d<Track>(http.patch(`/projects/${pid}/timeline/tracks/${tid}`, body)),
 
   listCommands: (pid: string) => d<EditingCommand[]>(http.get(`/projects/${pid}/commands`)),
+  transcribeVoiceCommand: (pid: string, audio: Blob, filename: string) => {
+    const form = new FormData();
+    form.append("audio", audio, filename);
+    return d<VoiceCommandTranscript>(http.post(`/projects/${pid}/voice-commands/transcribe`, form));
+  },
   sendCommand: (pid: string, body: { text: string; selectedClipId?: string | null; model?: string | null }) =>
     d<EditingCommand>(http.post(`/projects/${pid}/commands`, body)),
   approveCommand: (pid: string, cid: string) => d<EditingCommand>(http.post(`/projects/${pid}/commands/${cid}/approve`)),

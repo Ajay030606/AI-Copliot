@@ -1,8 +1,8 @@
-import { Check, CornerDownLeft, HelpCircle, X } from "lucide-react";
+import { AlertCircle, Check, CornerDownLeft, HelpCircle, Loader2, Mic, Square, X } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
-import type { AiModel, EditingCommand } from "@/lib/types";
+import type { AiModel, EditingCommand, VoiceCommandTranscript } from "@/lib/types";
 
 const EXAMPLES = [
   "Trim this clip from 5 to 20 seconds",
@@ -14,6 +14,7 @@ const EXAMPLES = [
 ];
 
 interface Props {
+  projectId: string;
   commands: EditingCommand[];
   selectedLabel: string | null;
   onSend: (text: string, model: string | null) => Promise<EditingCommand>;
@@ -34,6 +35,8 @@ const STATUS_STYLE: Record<string, string> = {
 const STATUS_LABEL: Record<string, string> = { NEEDS_CLARIFICATION: "Needs detail", PROPOSED: "Proposed edit" };
 
 const MODEL_KEY = "avc_ai_model";
+const VOICE_LIMIT_SECONDS = 30;
+type VoiceState = "idle" | "requesting" | "recording" | "processing";
 
 function engineLabel(engine: string | null) {
   if (!engine) return null;
@@ -41,14 +44,23 @@ function engineLabel(engine: string | null) {
   return engine;
 }
 
-function AssistantPanel({ commands, selectedLabel, onSend, onDecide }: Props) {
+function AssistantPanel({ projectId, commands, selectedLabel, onSend, onDecide }: Props) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [models, setModels] = useState<AiModel[]>([]);
   const [model, setModel] = useState<string>(() => localStorage.getItem(MODEL_KEY) ?? "");
+  const [voiceState, setVoiceState] = useState<VoiceState>("idle");
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceResult, setVoiceResult] = useState<VoiceCommandTranscript | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const intervalRef = useRef<number | null>(null);
+  const timeoutRef = useRef<number | null>(null);
+  const aliveRef = useRef(true);
 
   useEffect(() => {
     api.aiModels().then((r) => {
@@ -59,12 +71,114 @@ function AssistantPanel({ commands, selectedLabel, onSend, onDecide }: Props) {
   useEffect(() => { if (model) localStorage.setItem(MODEL_KEY, model); }, [model]);
   useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }); }, [commands, pending]);
 
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (intervalRef.current !== null) window.clearInterval(intervalRef.current);
+      if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+      const recorder = recorderRef.current;
+      if (recorder) {
+        recorder.onstop = null;
+        recorder.stream.getTracks().forEach((track) => track.stop());
+        if (recorder.state !== "inactive") recorder.stop();
+      }
+    };
+  }, []);
+
+  const clearVoiceTimers = () => {
+    if (intervalRef.current !== null) window.clearInterval(intervalRef.current);
+    if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+    intervalRef.current = null;
+    timeoutRef.current = null;
+  };
+
+  const stopVoice = () => {
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+  };
+
+  const startVoice = async () => {
+    if (voiceState !== "idle" || busy) return;
+    setVoiceError(null);
+    setVoiceResult(null);
+    setVoiceSeconds(0);
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setVoiceError("Voice recording is not supported in this browser.");
+      return;
+    }
+    const mimeType = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus"]
+      .find((type) => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) {
+      setVoiceError("This browser cannot record WebM or Ogg audio for voice commands.");
+      return;
+    }
+
+    let stream: MediaStream | null = null;
+    try {
+      setVoiceState("requesting");
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!aliveRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      const recorder = new MediaRecorder(stream, { mimeType });
+      chunksRef.current = [];
+      recorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+      recorder.onstop = async () => {
+        clearVoiceTimers();
+        recorder.stream.getTracks().forEach((track) => track.stop());
+        recorderRef.current = null;
+        if (!aliveRef.current) return;
+
+        const contentType = mimeType.split(";", 1)[0];
+        const recording = new Blob(chunksRef.current, { type: contentType });
+        if (recording.size === 0) {
+          setVoiceState("idle");
+          setVoiceError("No audio was captured. Check your microphone and try again.");
+          return;
+        }
+
+        setVoiceState("processing");
+        try {
+          const extension = contentType === "audio/ogg" ? "ogg" : "webm";
+          const result = await api.transcribeVoiceCommand(projectId, recording, `voice-command.${extension}`);
+          if (!aliveRef.current) return;
+          setText(result.text);
+          setVoiceResult(result);
+        } catch (error) {
+          if (aliveRef.current) setVoiceError(errorMessage(error, "Could not recognize the voice command"));
+        } finally {
+          if (aliveRef.current) setVoiceState("idle");
+        }
+      };
+
+      recorder.start(250);
+      setVoiceState("recording");
+      intervalRef.current = window.setInterval(() => setVoiceSeconds((value) => Math.min(VOICE_LIMIT_SECONDS, value + 1)), 1000);
+      timeoutRef.current = window.setTimeout(stopVoice, VOICE_LIMIT_SECONDS * 1000);
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      setVoiceState("idle");
+      const denied = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError");
+      setVoiceError(denied ? "Microphone access was denied. Allow access and try again." : "The microphone could not be started.");
+    }
+  };
+
+
   const submit = async (value = text) => {
     const v = value.trim();
-    if (!v || busy) return;
+    if (!v || busy || voiceState !== "idle") return;
     setBusy(true);
     setPending(v);
     setText("");
+    setVoiceResult(null);
+    setVoiceError(null);
     try {
       await onSend(v, model || null);
     } catch (e) {
@@ -170,11 +284,34 @@ function AssistantPanel({ commands, selectedLabel, onSend, onDecide }: Props) {
             placeholder="Describe an edit, e.g. “Make this clip twice as fast”"
             className="block w-full resize-none bg-transparent px-2.5 py-2 text-[12.5px] text-gs-text outline-none placeholder:text-gs-faint"
           />
+          {voiceState !== "idle" || voiceError || voiceResult ? (
+            <div data-testid="ai-voice-status" data-state={voiceError ? "error" : voiceState === "idle" ? "ready" : voiceState}
+              className={`mx-2 mb-1.5 flex min-h-[22px] items-center gap-1.5 rounded-[3px] border px-2 py-1 text-[10.5px] ${voiceError ? "border-gs-err/35 bg-gs-err/10 text-[#e0a29d]" : voiceState === "recording" ? "border-gs-err/35 bg-gs-err/10 text-[#e0a29d]" : "border-gs-line bg-gs-panel text-gs-muted"}`}>
+              {voiceError ? <AlertCircle size={11} className="shrink-0" /> : voiceState === "recording" ? <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-gs-err" /> : voiceState === "requesting" || voiceState === "processing" ? <Loader2 size={11} className="shrink-0 animate-spin" /> : <Mic size={11} className="shrink-0 text-gs-teal" />}
+              <span>
+                {voiceError ?? (voiceState === "requesting" ? "Waiting for microphone permission…"
+                  : voiceState === "recording" ? `Recording 0:${String(voiceSeconds).padStart(2, "0")} / 0:${VOICE_LIMIT_SECONDS}`
+                    : voiceState === "processing" ? "Recognizing English, Hindi or Marathi…"
+                      : voiceResult?.supportedLanguage === false ? `Detected ${voiceResult.detectedLanguageName ?? "another language"}; review the text before sending.`
+                        : `${voiceResult?.detectedLanguageName ? `Detected ${voiceResult.detectedLanguageName} · ` : ""}Voice command ready to edit.`)}
+              </span>
+            </div>
+          ) : null}
           <div className="flex items-center justify-between gap-2 px-2 pb-1.5">
             <span data-testid="ai-selected-target" className="truncate text-[10.5px] text-gs-faint">{selectedLabel ? <>Target: <span className="text-gs-muted">{selectedLabel}</span></> : "No clip selected"}</span>
-            <button data-testid="ai-command-send-button" type="submit" disabled={busy || !text.trim()} className="gs-btn gs-btn-primary h-[24px] shrink-0 px-2 text-[11.5px]">
-              Send <CornerDownLeft size={11} />
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button data-testid="ai-voice-button" type="button" onClick={voiceState === "recording" ? stopVoice : startVoice}
+                disabled={busy || voiceState === "requesting" || voiceState === "processing"}
+                aria-label={voiceState === "recording" ? "Stop recording" : "Record voice command"}
+                aria-pressed={voiceState === "recording"}
+                title={voiceState === "recording" ? "Stop recording" : "Record voice command (English, Hindi or Marathi)"}
+                className={`gs-btn h-[24px] w-[27px] px-0 ${voiceState === "recording" ? "border-gs-err/60 bg-gs-err/15 text-[#e0a29d]" : ""}`}>
+                {voiceState === "requesting" || voiceState === "processing" ? <Loader2 size={12} className="animate-spin" /> : voiceState === "recording" ? <Square size={10} fill="currentColor" /> : <Mic size={12} />}
+              </button>
+              <button data-testid="ai-command-send-button" type="submit" disabled={busy || voiceState !== "idle" || !text.trim()} className="gs-btn gs-btn-primary h-[24px] shrink-0 px-2 text-[11.5px]">
+                Send <CornerDownLeft size={11} />
+              </button>
+            </div>
           </div>
         </div>
       </form>

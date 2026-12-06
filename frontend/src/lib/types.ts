@@ -91,6 +91,14 @@ export interface EditResult {
 
 export interface AiModel { id: string; label: string; note: string }
 
+export interface VoiceCommandTranscript {
+  text: string;
+  detectedLanguage: string | null;
+  detectedLanguageName: string | null;
+  supportedLanguage: boolean;
+  model: string;
+}
+
 export interface Track {
   id: string;
   name: string;

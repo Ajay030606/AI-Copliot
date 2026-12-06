@@ -1,6 +1,6 @@
 # Uploads speech_{en,hi,mr}.mp4 into a project, transcribes (auto-detect + forced), checks timestamps and editing.
 import json, sys, time, requests
-BASE = "https://7dfaf927-e5af-4fe7-bed4-2796e45e17e1.preview.emergentagent.com/api"; FIX = "/app/tests/fixtures/stt"
+BASE = "https://speak-to-edit-1--07bjhe29.preview.emergentagent.com/api"; FIX = "/app/tests/fixtures/stt"
 s = requests.Session()
 s.headers["Authorization"] = "Bearer " + s.post(f"{BASE}/auth/login", json={"email": "perf_fx@example.com", "password": "Passw0rd!x"}).json()["token"]
 pid = s.post(f"{BASE}/projects", json={"name": "STT_test", "width": 1920, "height": 1080, "frameRate": 30}).json()["id"]
