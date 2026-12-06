@@ -86,3 +86,9 @@ android-sdk/
 
 # Java backend build output
 backend/target/
+.env
+.env.*
+*.env
+credentials.json
+*.key
+.credentials
