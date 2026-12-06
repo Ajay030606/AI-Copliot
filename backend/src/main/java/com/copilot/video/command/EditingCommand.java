@@ -29,4 +29,8 @@ public class EditingCommand extends BaseEntity {
 
     @Column(name = "status_message")
     private String statusMessage;
+
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
+    private String interpretation;
 }

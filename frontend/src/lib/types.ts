@@ -55,6 +55,8 @@ export interface Clip {
   startMs: number;
   durationMs: number;
   sourceInMs: number;
+  effectType: string | null;
+  opacity: number | null;
 }
 
 export interface Track {
@@ -73,7 +75,7 @@ export interface Timeline {
   tracks: Track[];
 }
 
-export type CommandStatus = "RECEIVED" | "PROCESSING" | "APPLIED" | "FAILED";
+export type CommandStatus = "RECEIVED" | "PROCESSING" | "APPLIED" | "UNSUPPORTED" | "FAILED";
 
 export interface EditingCommand {
   id: string;
@@ -105,7 +107,34 @@ export interface Health {
   javaVersion: string;
   database: { status: string; engine?: string; version?: string; appliedMigrations?: number };
   mediaStorage: { status: string };
-  aiEngine: { status: string };
-  renderEngine: { status: string };
+  aiEngine: { status: string; model?: string };
+  renderEngine: { status: string; version?: string; fireAsset?: string };
   timestamp: string;
+}
+
+export interface HistoryStatus {
+  canUndo: boolean;
+  canRedo: boolean;
+  undoLabel: string | null;
+  redoLabel: string | null;
+}
+
+export type ExportStatus = "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+
+export interface ExportJob {
+  id: string;
+  projectId: string;
+  status: ExportStatus;
+  progress: number;
+  durationMs: number;
+  sizeBytes: number | null;
+  error: string | null;
+  createdAt: string;
+}
+
+export interface ClipPatch {
+  trackId?: string;
+  startMs?: number;
+  durationMs?: number;
+  sourceInMs?: number;
 }

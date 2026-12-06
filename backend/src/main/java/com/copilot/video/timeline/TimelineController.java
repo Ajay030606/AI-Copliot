@@ -28,6 +28,12 @@ public class TimelineController {
         return service.addClip(projectId, user.id(), req);
     }
 
+    @PatchMapping("/clips/{clipId}")
+    public ClipResponse updateClip(@PathVariable UUID projectId, @PathVariable UUID clipId,
+                                   @Valid @RequestBody UpdateClipRequest req, @AuthenticationPrincipal AuthUser user) {
+        return service.updateClip(projectId, clipId, user.id(), req);
+    }
+
     @DeleteMapping("/clips/{clipId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteClip(@PathVariable UUID projectId, @PathVariable UUID clipId, @AuthenticationPrincipal AuthUser user) {

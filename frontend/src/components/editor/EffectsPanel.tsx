@@ -44,14 +44,14 @@ export default function EffectsPanel() {
                   <div className="truncate text-[12.5px] text-gs-muted">{e.name}</div>
                   <div className="truncate text-[10.5px] text-gs-faint">{e.description}</div>
                 </div>
-                {!e.available && <span className="rounded-[3px] border border-gs-line px-1.5 py-[1px] text-[9.5px] uppercase tracking-wider text-gs-faint">Planned</span>}
+                {e.available ? <span className="rounded-[3px] border border-gs-teal/50 px-1.5 py-[1px] text-[9.5px] uppercase tracking-wider text-gs-teal">Ready</span> : <span className="rounded-[3px] border border-gs-line px-1.5 py-[1px] text-[9.5px] uppercase tracking-wider text-gs-faint">Planned</span>}
               </div>
             ))}
           </div>
         ))}
       </div>
       <div className="border-t border-gs-line px-3 py-2 text-[11px] leading-snug text-gs-faint">
-        Effects can't be applied yet — the effects engine is a later milestone.
+        Fire Overlay is available through the AI Copilot. The others are planned.
       </div>
     </div>
   );

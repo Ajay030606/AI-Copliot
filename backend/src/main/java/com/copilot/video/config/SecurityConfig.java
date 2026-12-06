@@ -32,7 +32,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/api/health", "/api/auth/register", "/api/auth/login", "/error").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/media/*/stream").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/media/*/stream", "/api/exports/*/download", "/api/assets/**", "/api/ws/**").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e.authenticationEntryPoint((req, res, ex) -> {
                     res.setStatus(HttpServletResponse.SC_UNAUTHORIZED);

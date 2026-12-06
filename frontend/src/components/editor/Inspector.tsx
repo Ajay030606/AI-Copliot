@@ -74,20 +74,25 @@ export default function Inspector({ project, clip, track, media, durationMs, onD
         <Field label="Start" value={timecode(clip.startMs, fps)} testId="inspector-clip-start" />
         <Field label="End" value={timecode(clip.startMs + clip.durationMs, fps)} />
         <Field label="Duration" value={timecode(clip.durationMs, fps)} testId="inspector-clip-duration" />
-        <Field label="Source in" value={timecode(clip.sourceInMs, fps)} />
+        {!clip.effectType && <Field label="Source in" value={timecode(clip.sourceInMs, fps)} />}
         <button data-testid="inspector-delete-clip-button" className="gs-btn gs-btn-danger mt-2 h-[26px] w-full" disabled={track?.locked} onClick={() => onDeleteClip(clip.id)}>
           <Trash2 size={12} /> Remove from timeline
         </button>
       </Section>
+      {clip.effectType && (
+        <Section title="Effect">
+          <Field label="Type" value={clip.effectType} testId="inspector-effect-type" />
+          <Field label="Opacity" value={`${Math.round((clip.opacity ?? 0) * 100)}%`} testId="inspector-effect-opacity" />
+          <Field label="Blend" value="screen (luma key)" />
+        </Section>
+      )}
       <Section title="Transform" note="Planned">
         <PlannedInput label="Position" value="0, 0" />
         <PlannedInput label="Scale" value="100%" />
         <PlannedInput label="Rotation" value="0°" />
         <PlannedInput label="Opacity" value="100%" />
       </Section>
-      <Section title="Applied effects" note="Planned">
-        <p className="py-1 text-[11.5px] text-gs-faint">No effects. Effect parameters will be editable here.</p>
-      </Section>
+
     </div>
   );
 }

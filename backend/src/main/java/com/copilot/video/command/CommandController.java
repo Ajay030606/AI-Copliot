@@ -1,5 +1,7 @@
 package com.copilot.video.command;
 
+import com.copilot.video.ai.CommandInterpreter;
+import com.copilot.video.ai.CommandInterpreter.Outcome;
 import com.copilot.video.project.Project;
 import com.copilot.video.project.ProjectService;
 import com.copilot.video.security.AuthUser;
@@ -21,11 +23,10 @@ import java.util.UUID;
 @RequestMapping("/api/projects/{projectId}/commands")
 @RequiredArgsConstructor
 public class CommandController {
-    static final String NOT_PROCESSED = "Command stored. AI command processing is not implemented in this milestone, so no edit was applied.";
-
     private final EditingCommandRepository commands;
     private final ProjectService projects;
     private final UserRepository users;
+    private final CommandInterpreter interpreter;
 
     public record CommandRequest(@NotBlank @Size(max = 2000) String text) {}
 
@@ -40,16 +41,18 @@ public class CommandController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @Transactional
     public CommandResponse create(@PathVariable UUID projectId, @Valid @RequestBody CommandRequest req,
                                   @AuthenticationPrincipal AuthUser user) {
         Project project = projects.getOwned(projectId, user.id());
+        String text = req.text().trim();
+        Outcome outcome = interpreter.interpret(projectId, user.id(), text);
         EditingCommand c = new EditingCommand();
         c.setProject(project);
         c.setUser(users.getReferenceById(user.id()));
-        c.setCommandText(req.text().trim());
-        c.setStatus(CommandStatus.RECEIVED);
-        c.setStatusMessage(NOT_PROCESSED);
+        c.setCommandText(text);
+        c.setStatus(outcome.status());
+        c.setStatusMessage(outcome.message());
+        c.setInterpretation(outcome.interpretation());
         return toResponse(commands.save(c));
     }
 

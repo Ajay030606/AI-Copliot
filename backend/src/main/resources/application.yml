@@ -31,6 +31,15 @@ spring:
       max-request-size: ${MAX_UPLOAD_SIZE}
 
 app:
+  llm:
+    base-url: ${LLM_BASE_URL}
+    api-key: ${EMERGENT_LLM_KEY}
+    model: ${LLM_MODEL}
+  render:
+    ffmpeg-path: ${FFMPEG_PATH}
+    ffprobe-path: ${FFPROBE_PATH}
+    assets-dir: ${ASSETS_DIR}
+    exports-dir: ${EXPORTS_DIR}
   jwt:
     secret: ${JWT_SECRET}
     expiration-minutes: ${JWT_EXPIRATION_MINUTES}

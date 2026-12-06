@@ -25,10 +25,10 @@ export default function SystemStatus() {
       <Row testId="status-database" label="PostgreSQL" value={db?.status === "UP" ? `${db.version}` : db?.status ?? "—"} state={db?.status === "UP" ? "ok" : "err"} />
       <Row testId="status-migrations" label="Schema migrations" value={db?.appliedMigrations != null ? String(db.appliedMigrations) : "—"} state={db?.status === "UP" ? "ok" : "err"} />
       <Row testId="status-storage" label="Media storage" value={health?.mediaStorage.status ?? "—"} state={health?.mediaStorage.status === "UP" ? "ok" : "err"} />
-      <Row testId="status-ai-engine" label="AI command engine" value="not built" state="off" />
-      <Row testId="status-render-engine" label="Render / export (FFmpeg)" value="not built" state="off" />
+      <Row testId="status-ai-engine" label="AI command engine" value={health?.aiEngine.status === "CONFIGURED" ? health.aiEngine.model ?? "configured" : "not configured"} state={health?.aiEngine.status === "CONFIGURED" ? "ok" : "off"} />
+      <Row testId="status-render-engine" label="Render / export (FFmpeg)" value={health?.renderEngine.status === "UP" ? `FFmpeg ${health.renderEngine.version}` : "unavailable"} state={health?.renderEngine.status === "UP" ? "ok" : "err"} />
       <p className="mt-4 text-[11.5px] leading-relaxed text-gs-faint">
-        Live values from <span className="font-mono text-gs-muted">GET /api/health</span>. AI processing and rendering are planned modules and are reported as not built.
+        Live values from <span className="font-mono text-gs-muted">GET /api/health</span>. AI commands use the Emergent LLM proxy; exports render with FFmpeg on the server.
       </p>
     </aside>
   );

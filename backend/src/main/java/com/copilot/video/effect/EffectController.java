@@ -26,7 +26,7 @@ public class EffectController {
 
     /** Planned effects; none are renderable until the FFmpeg/effects engine is built. */
     private static final List<EffectDefinition> CATALOG = List.of(
-            new EffectDefinition("overlay.fire", "Fire Overlay", "Overlays", "Animated fire layer composited over footage", false),
+            new EffectDefinition("overlay.fire", "Fire Overlay", "Overlays", "Generated fire layer (screen blend) — via AI Copilot", true),
             new EffectDefinition("overlay.smoke", "Smoke Overlay", "Overlays", "Drifting smoke layer", false),
             new EffectDefinition("overlay.light-leak", "Light Leak", "Overlays", "Film-style light leak", false),
             new EffectDefinition("transition.glitch", "Glitch", "Transitions", "Digital glitch between clips", false),

@@ -1,0 +1,155 @@
+package com.copilot.video.render;
+
+import com.copilot.video.common.ApiException;
+import com.copilot.video.config.AppProperties;
+import com.copilot.video.media.StorageService;
+import com.copilot.video.media.Video;
+import com.copilot.video.media.VideoRepository;
+import com.copilot.video.project.Project;
+import com.copilot.video.project.ProjectService;
+import com.copilot.video.timeline.TimelineDtos.TimelineResponse;
+import com.copilot.video.timeline.TimelineService;
+import com.copilot.video.user.UserRepository;
+import jakarta.annotation.PreDestroy;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.OffsetDateTime;
+import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ExportService {
+    private final ExportJobRepository jobs;
+    private final ProjectService projects;
+    private final TimelineService timeline;
+    private final VideoRepository videos;
+    private final UserRepository users;
+    private final StorageService storage;
+    private final FfmpegService ffmpeg;
+    private final ExportEvents events;
+    private final AppProperties props;
+    private final ExecutorService pool = Executors.newFixedThreadPool(2);
+
+    public record ExportResponse(UUID id, UUID projectId, ExportJob.Status status, double progress, long durationMs,
+                                 Long sizeBytes, String error, OffsetDateTime createdAt) {}
+
+    @PreDestroy
+    void shutdown() {
+        pool.shutdownNow();
+    }
+
+    @Transactional
+    public ExportResponse start(UUID projectId, UUID userId) {
+        Project p = projects.getOwned(projectId, userId);
+        if (ffmpeg.version() == null) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "FFmpeg is not available on the server");
+        TimelineResponse tl = timeline.getTimeline(projectId, userId);
+        if (tl.durationMs() <= 0) throw ApiException.badRequest("The timeline is empty — add clips before exporting");
+        if (jobs.existsByProject_IdAndStatusIn(projectId, List.of(ExportJob.Status.QUEUED, ExportJob.Status.RUNNING))) {
+            throw new ApiException(HttpStatus.CONFLICT, "An export is already running for this project");
+        }
+        if (tl.tracks().stream().flatMap(t -> t.clips().stream()).anyMatch(c -> c.effectType() != null) && !Files.exists(ffmpeg.fireAsset())) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The fire overlay asset is still being generated; try again shortly");
+        }
+        Map<UUID, RenderPlan.Source> sources = new HashMap<>();
+        for (Video v : videos.findByProject_IdOrderByCreatedAtDesc(projectId)) {
+            Path path = storage.resolve(v.getStorageKey());
+            sources.put(v.getId(), new RenderPlan.Source(path, ffmpeg.hasAudio(path)));
+        }
+        ExportJob job = new ExportJob();
+        job.setProject(p);
+        job.setUser(users.getReferenceById(userId));
+        job.setDurationMs(tl.durationMs());
+        job.setOutputKey(UUID.randomUUID() + ".mp4");
+        job = jobs.save(job);
+        Path out = Path.of(props.render().exportsDir(), job.getOutputKey());
+        List<String> cmd = RenderPlan.build(ffmpeg.ffmpeg(), tl, p.getWidth(), p.getHeight(), p.getFrameRate(),
+                sources::get, ffmpeg.fireAsset(), out);
+        UUID jobId = job.getId();
+        Runnable task = () -> run(jobId, userId, cmd, out, tl.durationMs());
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() { pool.submit(task); }
+                });
+        return toResponse(job);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ExportResponse> list(UUID projectId, UUID userId) {
+        projects.getOwned(projectId, userId);
+        return jobs.findTop10ByProject_IdOrderByCreatedAtDesc(projectId).stream().map(ExportService::toResponse).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ExportJob getOwned(UUID projectId, UUID jobId, UUID userId) {
+        projects.getOwned(projectId, userId);
+        return jobs.findByIdAndProject_Id(jobId, projectId).orElseThrow(() -> ApiException.notFound("Export"));
+    }
+
+    public Path outputPath(ExportJob job) {
+        return Path.of(props.render().exportsDir(), job.getOutputKey());
+    }
+
+    private void run(UUID jobId, UUID userId, List<String> cmd, Path out, long durationMs) {
+        update(jobId, userId, j -> { j.setStatus(ExportJob.Status.RUNNING); j.setProgress(0); });
+        Path errLog = out.resolveSibling(out.getFileName() + ".log");
+        try {
+            Process proc = new ProcessBuilder(cmd).redirectError(errLog.toFile()).start();
+            long lastPush = 0;
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (!line.startsWith("out_time_us=") || line.endsWith("N/A")) continue;
+                    double pct = Math.min(0.99, Long.parseLong(line.substring(12)) / 1000.0 / durationMs);
+                    if (System.currentTimeMillis() - lastPush > 700) {
+                        lastPush = System.currentTimeMillis();
+                        update(jobId, userId, j -> j.setProgress(Math.max(j.getProgress(), pct)));
+                    }
+                }
+            }
+            int code = proc.waitFor();
+            if (code != 0) throw new IllegalStateException(tail(errLog));
+            long size = Files.size(out);
+            update(jobId, userId, j -> { j.setStatus(ExportJob.Status.COMPLETED); j.setProgress(1); j.setSizeBytes(size); });
+            Files.deleteIfExists(errLog);
+        } catch (Exception e) {
+            log.warn("Export {} failed: {}", jobId, e.getMessage());
+            String msg = e.getMessage() == null ? "Render failed" : e.getMessage();
+            update(jobId, userId, j -> { j.setStatus(ExportJob.Status.FAILED); j.setError(msg); });
+        }
+    }
+
+    private void update(UUID jobId, UUID userId, java.util.function.Consumer<ExportJob> change) {
+        jobs.findById(jobId).ifPresent(j -> {
+            change.accept(j);
+            ExportJob saved = jobs.save(j);
+            events.publish(userId, toResponse(saved));
+        });
+    }
+
+    private static String tail(Path log) {
+        try {
+            String s = Files.readString(log);
+            return "FFmpeg error: " + s.substring(Math.max(0, s.length() - 400)).trim();
+        } catch (Exception e) {
+            return "FFmpeg exited with an error";
+        }
+    }
+
+    static ExportResponse toResponse(ExportJob j) {
+        return new ExportResponse(j.getId(), j.getProject().getId(), j.getStatus(), j.getProgress(), j.getDurationMs(),
+                j.getSizeBytes(), j.getError(), j.getCreatedAt());
+    }
+}

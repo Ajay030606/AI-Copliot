@@ -1,11 +1,15 @@
 import axios, { AxiosError } from "axios";
 import type {
-  AuthResponse, Clip, EditingCommand, EffectDefinition, Health, Media, Project, ProjectInput,
+  AuthResponse, Clip, ClipPatch, EditingCommand, ExportJob, HistoryStatus, EffectDefinition, Health, Media, Project, ProjectInput,
   ProjectVersion, Timeline, Track, User,
 } from "@/lib/types";
 
 export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL as string;
 const TOKEN_KEY = "avc_token";
+
+export const FIRE_ASSET_URL = `${BACKEND_URL}/api/assets/fire`;
+export const eventsSocketUrl = (token: string) =>
+  `${BACKEND_URL.replace(/^http/, "ws")}/api/ws/events?token=${encodeURIComponent(token)}`;
 
 export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),
@@ -64,6 +68,14 @@ export const api = {
   getTimeline: (pid: string) => d<Timeline>(http.get(`/projects/${pid}/timeline`)),
   addClip: (pid: string, body: { trackId: string; videoId: string; startMs?: number }) =>
     d<Clip>(http.post(`/projects/${pid}/timeline/clips`, body)),
+  updateClip: (pid: string, cid: string, body: ClipPatch) => d<Clip>(http.patch(`/projects/${pid}/timeline/clips/${cid}`, body)),
+  history: (pid: string) => d<HistoryStatus>(http.get(`/projects/${pid}/history`)),
+  undo: (pid: string) => d<HistoryStatus>(http.post(`/projects/${pid}/history/undo`)),
+  redo: (pid: string) => d<HistoryStatus>(http.post(`/projects/${pid}/history/redo`)),
+  listExports: (pid: string) => d<ExportJob[]>(http.get(`/projects/${pid}/exports`)),
+  startExport: (pid: string) => d<ExportJob>(http.post(`/projects/${pid}/exports`)),
+  exportDownloadUrl: (pid: string, jid: string) =>
+    d<{ url: string }>(http.get(`/projects/${pid}/exports/${jid}/download-url`)).then((r) => `${BACKEND_URL}${r.url}`),
   deleteClip: (pid: string, cid: string) => http.delete(`/projects/${pid}/timeline/clips/${cid}`),
   updateTrack: (pid: string, tid: string, body: { muted?: boolean; locked?: boolean }) =>
     d<Track>(http.patch(`/projects/${pid}/timeline/tracks/${tid}`, body)),

@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Tip } from "@/components/common/Tip";
 import { MEDIA_DRAG_TYPE } from "@/components/editor/MediaPanel";
 import { shortTime, timecode } from "@/lib/format";
-import type { Clip, Media, Timeline as TimelineData, Track } from "@/lib/types";
+import type { Clip, ClipPatch, Media, Timeline as TimelineData, Track } from "@/lib/types";
 
 const HEADER_W = 160;
 const TRACK_H: Record<Track["type"], number> = { TEXT: 30, OVERLAY: 40, VIDEO: 48, AUDIO: 36 };
@@ -19,6 +19,7 @@ interface Props {
   onSelectClip: (clip: Clip | null) => void;
   onDropMedia: (trackId: string, mediaId: string, startMs: number) => void;
   onUpdateTrack: (trackId: string, body: { muted?: boolean; locked?: boolean }) => void;
+  onUpdateClip: (clipId: string, patch: ClipPatch) => Promise<void>;
 }
 
 export function acceptsMedia(track: Track, m: Media): boolean {
@@ -31,7 +32,7 @@ function rulerStep(pxPerSec: number) {
   return [1, 2, 5, 10, 15, 30, 60, 120].find((s) => s * pxPerSec >= 70) ?? 300;
 }
 
-export default function Timeline({ timeline, media, fps, playheadMs, selectedClipId, onSeek, onSelectClip, onDropMedia, onUpdateTrack }: Props) {
+export default function Timeline({ timeline, media, fps, playheadMs, selectedClipId, onSeek, onSelectClip, onDropMedia, onUpdateTrack, onUpdateClip }: Props) {
   const [pxPerSec, setPxPerSec] = useState(40);
   const scrollRef = useRef<HTMLDivElement>(null);
   const totalSec = Math.max(120, timeline.durationMs / 1000 + 30);
@@ -39,6 +40,15 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
   const step = rulerStep(pxPerSec);
   const ticks = useMemo(() => Array.from({ length: Math.floor(totalSec / step) + 1 }, (_, i) => i * step), [totalSec, step]);
   const mediaById = useMemo(() => new Map(media.map((m) => [m.id, m])), [media]);
+  const edges = useMemo(() => timeline.tracks.flatMap((t) => t.clips.flatMap((c) => [{ id: c.id, ms: c.startMs }, { id: c.id, ms: c.startMs + c.durationMs }])), [timeline]);
+  const snapFor = (clipId: string) => [0, playheadMs, ...edges.filter((e) => e.id !== clipId).map((e) => e.ms)];
+  const commit = (c: Clip, d: { startMs: number; durationMs: number; sourceInMs: number }) => {
+    const patch: ClipPatch = {};
+    if (d.startMs !== c.startMs) patch.startMs = d.startMs;
+    if (d.durationMs !== c.durationMs) patch.durationMs = d.durationMs;
+    if (d.sourceInMs !== c.sourceInMs) patch.sourceInMs = d.sourceInMs;
+    return Object.keys(patch).length ? onUpdateClip(c.id, patch) : Promise.resolve();
+  };
 
   const msFromEvent = (e: React.MouseEvent | React.DragEvent, el: HTMLElement) =>
     Math.max(0, ((e.clientX - el.getBoundingClientRect().left) / pxPerSec) * 1000);
@@ -59,7 +69,7 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-gs-line px-2">
         <Tip label="Selection tool"><button data-testid="timeline-tool-select" className="gs-icon-btn" data-active="true"><MousePointer2 size={14} /></button></Tip>
         <Tip label="Razor — not implemented yet"><button data-testid="timeline-tool-razor" className="gs-icon-btn" disabled><Scissors size={14} /></button></Tip>
-        <Tip label="Snapping — not implemented yet"><button data-testid="timeline-tool-snap" className="gs-icon-btn" disabled><Magnet size={14} /></button></Tip>
+        <Tip label="Snapping to clip edges and playhead is on"><button data-testid="timeline-tool-snap" className="gs-icon-btn" data-active="true"><Magnet size={14} /></button></Tip>
         <div className="mx-2 h-4 w-px bg-gs-line" />
         <span data-testid="timeline-playhead-timecode" className="font-mono text-[12px] text-gs-sage">{timecode(playheadMs, fps)}</span>
         <span className="ml-2 font-mono text-[11px] text-gs-faint">/ {timecode(timeline.durationMs, fps)}</span>
@@ -96,7 +106,17 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
                 onMouseDown={(e) => { if (e.target === e.currentTarget) { onSelectClip(null); onSeek(msFromEvent(e, e.currentTarget)); } }}
               >
                 {track.clips.map((c) => (
-                  <ClipBlock key={c.id} clip={c} track={track} pxPerSec={pxPerSec} selected={c.id === selectedClipId} onSelect={onSelectClip} />
+                  <ClipBlock
+                    key={c.id}
+                    clip={c}
+                    track={track}
+                    pxPerSec={pxPerSec}
+                    selected={c.id === selectedClipId}
+                    sourceMs={c.videoId ? mediaById.get(c.videoId)?.durationMs ?? null : null}
+                    snapPoints={snapFor(c.id)}
+                    onSelect={onSelectClip}
+                    onCommit={commit}
+                  />
                 ))}
               </div>
             </div>
@@ -130,22 +150,102 @@ function TrackHeader({ track, onUpdate }: { track: Track; onUpdate: Props["onUpd
   );
 }
 
-function ClipBlock({ clip, track, pxPerSec, selected, onSelect }: { clip: Clip; track: Track; pxPerSec: number; selected: boolean; onSelect: (c: Clip) => void }) {
+interface Draft { startMs: number; durationMs: number; sourceInMs: number }
+type DragMode = "move" | "trim-l" | "trim-r";
+
+interface ClipBlockProps {
+  clip: Clip;
+  track: Track;
+  pxPerSec: number;
+  selected: boolean;
+  sourceMs: number | null;
+  snapPoints: number[];
+  onSelect: (c: Clip) => void;
+  onCommit: (c: Clip, d: Draft) => Promise<void>;
+}
+
+const MIN_MS = 100;
+
+function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSelect, onCommit }: ClipBlockProps) {
+  const [draft, setDraft] = useState<Draft | null>(null);
   const isAudio = track.type === "AUDIO";
-  const tone = isAudio
-    ? "bg-[#26323a] border-[#3d5560] text-[#9fb6bd]"
+  const isEffect = clip.effectType != null;
+  const view = draft ?? clip;
+
+  const snap = (ms: number) => {
+    const tol = (8 / pxPerSec) * 1000;
+    let best = ms;
+    let dist = tol;
+    for (const p of snapPoints) if (Math.abs(p - ms) < dist) { dist = Math.abs(p - ms); best = p; }
+    return best;
+  };
+
+  const begin = (e: React.MouseEvent, mode: DragMode) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    onSelect(clip);
+    if (track.locked) return;
+    const x0 = e.clientX;
+    let moved = false;
+    let latest: Draft = { startMs: clip.startMs, durationMs: clip.durationMs, sourceInMs: clip.sourceInMs };
+    const onMove = (ev: MouseEvent) => {
+      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      moved = true;
+      const d = ((ev.clientX - x0) / pxPerSec) * 1000;
+      if (mode === "move") {
+        let start = Math.max(0, clip.startMs + d);
+        const snappedStart = snap(start);
+        const snappedEnd = snap(start + clip.durationMs) - clip.durationMs;
+        start = snappedStart !== start ? snappedStart : snappedEnd !== start ? Math.max(0, snappedEnd) : start;
+        latest = { ...latest, startMs: Math.round(start) };
+      } else if (mode === "trim-l") {
+        const minD = isEffect ? -clip.startMs : Math.max(-clip.sourceInMs, -clip.startMs);
+        const newStart = snap(clip.startMs + Math.min(clip.durationMs - MIN_MS, Math.max(minD, d)));
+        const delta = Math.min(clip.durationMs - MIN_MS, Math.max(minD, newStart - clip.startMs));
+        latest = { startMs: Math.round(clip.startMs + delta), durationMs: Math.round(clip.durationMs - delta),
+          sourceInMs: isEffect ? 0 : Math.round(clip.sourceInMs + delta) };
+      } else {
+        const max = sourceMs != null ? sourceMs - clip.sourceInMs : Number.MAX_SAFE_INTEGER;
+        const end = snap(clip.startMs + clip.durationMs + d);
+        latest = { ...latest, durationMs: Math.round(Math.min(max, Math.max(MIN_MS, end - clip.startMs))) };
+      }
+      setDraft(latest);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (moved) onCommit(clip, latest).finally(() => setDraft(null));
+      else setDraft(null);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const tone = isEffect
+    ? "bg-[#4a2e1f] border-[#c98a4b]/80 text-[#f0c9a2]"
+    : isAudio ? "bg-[#26323a] border-[#3d5560] text-[#9fb6bd]"
     : track.type === "OVERLAY" ? "bg-[#2f4a47] border-[#6aa59f]/70 text-[#c3dcd8]" : "bg-gs-tealdeep border-gs-teal/80 text-[#c3dcd8]";
   return (
     <div
       data-testid={`timeline-clip-${clip.id}`}
-      onMouseDown={(e) => { e.stopPropagation(); onSelect(clip); }}
-      className={`absolute bottom-[3px] top-[3px] cursor-pointer overflow-hidden rounded-[3px] border transition-[box-shadow,border-color] duration-100 ${tone} ${
+      onMouseDown={(e) => begin(e, "move")}
+      className={`group absolute bottom-[3px] top-[3px] overflow-hidden rounded-[3px] border ${track.locked ? "cursor-not-allowed" : "cursor-grab active:cursor-grabbing"} ${tone} ${
         selected ? "!border-gs-sage shadow-[0_0_0_1px_#B7C7B0]" : ""
-      } ${track.muted ? "opacity-45" : ""}`}
-      style={{ left: (clip.startMs / 1000) * pxPerSec, width: Math.max(4, (clip.durationMs / 1000) * pxPerSec) }}
+      } ${track.muted ? "opacity-45" : ""} ${draft ? "z-10 opacity-90" : ""}`}
+      style={{ left: (view.startMs / 1000) * pxPerSec, width: Math.max(4, (view.durationMs / 1000) * pxPerSec) }}
     >
       {isAudio && <div className="absolute inset-x-0 bottom-0 top-3 opacity-40 [background:repeating-linear-gradient(90deg,#5e9a94_0_1px,transparent_1px_3px)] [mask-image:linear-gradient(to_bottom,transparent,black_30%,black_70%,transparent)]" />}
-      <div className="relative truncate px-1.5 pt-[3px] text-[10.5px] font-medium">{clip.videoName ?? "Clip"}</div>
+      {isEffect && <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-[#c98a4b]/35 to-transparent" />}
+      <div className="pointer-events-none relative truncate px-2 pt-[3px] text-[10.5px] font-medium">
+        {clip.videoName ?? "Clip"}{isEffect && clip.opacity != null ? ` · ${Math.round(clip.opacity * 100)}%` : ""}
+      </div>
+      {draft && <div className="pointer-events-none absolute bottom-0.5 left-2 font-mono text-[9.5px] opacity-80">{shortTime(draft.startMs)} · {(draft.durationMs / 1000).toFixed(2)}s</div>}
+      {!track.locked && (
+        <>
+          <span data-testid={`clip-trim-left-${clip.id}`} onMouseDown={(e) => begin(e, "trim-l")} className="absolute bottom-0 left-0 top-0 w-[6px] cursor-ew-resize bg-white/0 hover:bg-white/25" />
+          <span data-testid={`clip-trim-right-${clip.id}`} onMouseDown={(e) => begin(e, "trim-r")} className="absolute bottom-0 right-0 top-0 w-[6px] cursor-ew-resize bg-white/0 hover:bg-white/25" />
+        </>
+      )}
     </div>
   );
 }

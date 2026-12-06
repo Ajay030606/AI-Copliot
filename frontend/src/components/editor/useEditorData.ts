@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, errorMessage } from "@/lib/api";
+import { api, errorMessage, eventsSocketUrl, tokenStore } from "@/lib/api";
 import { readMediaMetadata } from "@/lib/format";
-import type { EditingCommand, Media, Project, ProjectVersion, Timeline } from "@/lib/types";
+import type { ClipPatch, EditingCommand, ExportJob, HistoryStatus, Media, Project, ProjectVersion, Timeline } from "@/lib/types";
 
 export interface Upload {
   key: string;
@@ -18,17 +18,53 @@ export function useEditorData(projectId: string) {
   const [versions, setVersions] = useState<ProjectVersion[]>([]);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [notFound, setNotFound] = useState(false);
+  const [history, setHistory] = useState<HistoryStatus>({ canUndo: false, canRedo: false, undoLabel: null, redoLabel: null });
+  const [exportsList, setExports] = useState<ExportJob[]>([]);
+  const [socketOpen, setSocketOpen] = useState(false);
   const streamCache = useRef(new Map<string, Promise<string>>());
 
-  const reloadTimeline = useCallback(() => api.getTimeline(projectId).then(setTimeline), [projectId]);
+  const reloadTimeline = useCallback(
+    () => Promise.all([api.getTimeline(projectId), api.history(projectId)]).then(([t, h]) => { setTimeline(t); setHistory(h); }),
+    [projectId],
+  );
+
+  const upsertExport = useCallback((job: ExportJob) => {
+    setExports((list) => [job, ...list.filter((j) => j.id !== job.id)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+  }, []);
+
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let closed = false;
+    const connect = () => {
+      const token = tokenStore.get();
+      if (!token || closed) return;
+      ws = new WebSocket(eventsSocketUrl(token));
+      ws.onopen = () => setSocketOpen(true);
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "export" && msg.job.projectId === projectId) upsertExport(msg.job);
+      };
+      ws.onclose = () => { setSocketOpen(false); if (!closed) retry = setTimeout(connect, 3000); };
+    };
+    connect();
+    return () => { closed = true; clearTimeout(retry); ws?.close(); };
+  }, [projectId, upsertExport]);
+
+  const running = exportsList.some((j) => j.status === "QUEUED" || j.status === "RUNNING");
+  useEffect(() => {
+    if (!running || socketOpen) return;
+    const id = setInterval(() => api.listExports(projectId).then(setExports).catch(() => {}), 2000);
+    return () => clearInterval(id);
+  }, [running, socketOpen, projectId]);
 
   useEffect(() => {
     streamCache.current.clear();
     Promise.all([
       api.getProject(projectId), api.listMedia(projectId), api.getTimeline(projectId),
-      api.listCommands(projectId), api.listVersions(projectId),
+      api.listCommands(projectId), api.listVersions(projectId), api.history(projectId), api.listExports(projectId),
     ])
-      .then(([p, m, t, c, v]) => { setProject(p); setMedia(m); setTimeline(t); setCommands(c); setVersions(v); })
+      .then(([p, m, t, c, v, h, x]) => { setProject(p); setMedia(m); setTimeline(t); setCommands(c); setVersions(v); setHistory(h); setExports(x); })
       .catch((e) => { if (e?.response?.status === 404) setNotFound(true); else toast.error(errorMessage(e, "Could not load project")); });
   }, [projectId]);
 
@@ -86,6 +122,33 @@ export function useEditorData(projectId: string) {
     }
   }, [projectId, reloadTimeline]);
 
+  const updateClip = useCallback(async (clipId: string, patch: ClipPatch) => {
+    try {
+      await api.updateClip(projectId, clipId, patch);
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not update clip"));
+    }
+    await reloadTimeline();
+  }, [projectId, reloadTimeline]);
+
+  const undoRedo = useCallback(async (kind: "undo" | "redo") => {
+    try {
+      const h = await (kind === "undo" ? api.undo(projectId) : api.redo(projectId));
+      setHistory(h);
+      await reloadTimeline();
+    } catch (e) {
+      toast.error(errorMessage(e, `Could not ${kind}`));
+    }
+  }, [projectId, reloadTimeline]);
+
+  const startExport = useCallback(async () => {
+    try {
+      upsertExport(await api.startExport(projectId));
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not start export"));
+    }
+  }, [projectId, upsertExport]);
+
   const deleteClip = useCallback(async (clipId: string) => {
     try {
       await api.deleteClip(projectId, clipId);
@@ -107,7 +170,8 @@ export function useEditorData(projectId: string) {
   const sendCommand = useCallback(async (text: string) => {
     const c = await api.sendCommand(projectId, text);
     setCommands((list) => [...list, c]);
-  }, [projectId]);
+    if (c.status === "APPLIED") await reloadTimeline();
+  }, [projectId, reloadTimeline]);
 
   const saveVersion = useCallback(async () => {
     try {
@@ -120,8 +184,9 @@ export function useEditorData(projectId: string) {
   }, [projectId]);
 
   return {
-    project, media, timeline, commands, versions, uploads, notFound,
-    streamUrl, uploadFiles, deleteMedia, addClip, deleteClip, updateTrack, sendCommand, saveVersion,
+    project, media, timeline, commands, versions, uploads, notFound, history, exports: exportsList, socketOpen,
+    streamUrl, uploadFiles, deleteMedia, addClip, updateClip, deleteClip, updateTrack, sendCommand, saveVersion,
+    undo: () => undoRedo("undo"), redo: () => undoRedo("redo"), startExport,
   };
 }
 

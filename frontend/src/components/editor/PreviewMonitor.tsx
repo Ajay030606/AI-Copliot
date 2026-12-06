@@ -1,6 +1,7 @@
 import { ChevronFirst, Pause, Play, StepBack, StepForward, Volume2, VolumeX } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { Tip } from "@/components/common/Tip";
+import { FIRE_ASSET_URL } from "@/lib/api";
 import { timecode } from "@/lib/format";
 
 export interface PreviewHandle { toggle: () => void }
@@ -13,6 +14,7 @@ interface Props {
   fps: number;
   seek: { sec: number; nonce: number } | null;
   offsetMs: number;
+  fireOpacity: number | null;
   onTime: (sec: number) => void;
 }
 
@@ -33,7 +35,7 @@ function useFit(aspect: number) {
   return { ref, size };
 }
 
-const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, offsetMs, onTime }, handle) {
+const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, offsetMs, fireOpacity, onTime }, handle) {
   const video = useRef<HTMLVideoElement>(null);
   const { ref, size } = useFit(aspect);
   const [playing, setPlaying] = useState(false);
@@ -68,7 +70,7 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-gs-line px-3">
         <span className="gs-label">{mode === "timeline" ? "Program" : "Source"}</span>
         <span data-testid="preview-title" className="truncate text-[12px] text-gs-muted">{title ?? "No media loaded"}</span>
-        {mode === "timeline" && <span className="ml-auto text-[10.5px] text-gs-faint">Single-clip playback · compositing not built yet</span>}
+        {mode === "timeline" && <span className="ml-auto text-[10.5px] text-gs-faint">Live preview: top video clip + overlays · full mix in Export</span>}
       </div>
       <div ref={ref} className="relative flex min-h-0 flex-1 items-center justify-center bg-gs-bg p-3">
         <div className="relative bg-black shadow-[0_0_0_1px_#30363D]" style={{ width: size.w - 24, height: size.h - 24 }}>
@@ -87,11 +89,23 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
               onTimeUpdate={(e) => { setCurrent(e.currentTarget.currentTime); onTime(e.currentTarget.currentTime); }}
               onClick={toggle}
             />
-          ) : (
+          ) : fireOpacity != null ? null : (
             <div data-testid="preview-empty" className="flex h-full w-full flex-col items-center justify-center gap-1 text-center">
               <span className="text-[12.5px] text-gs-muted">Nothing to preview</span>
               <span className="text-[11px] text-gs-faint">Select media in the library or a clip on the timeline</span>
             </div>
+          )}
+          {fireOpacity != null && (
+            <video
+              data-testid="preview-fire-overlay"
+              src={FIRE_ASSET_URL}
+              autoPlay
+              loop
+              muted
+              playsInline
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover mix-blend-screen"
+              style={{ opacity: fireOpacity }}
+            />
           )}
         </div>
       </div>

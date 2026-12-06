@@ -21,6 +21,8 @@ import java.util.Map;
 public class HealthController {
     private final JdbcTemplate jdbc;
     private final AppProperties props;
+    private final com.copilot.video.ai.LlmClient llm;
+    private final com.copilot.video.render.FfmpegService ffmpeg;
 
     @GetMapping
     public ResponseEntity<Map<String, Object>> health() {
@@ -48,8 +50,10 @@ public class HealthController {
         body.put("javaVersion", System.getProperty("java.version"));
         body.put("database", db);
         body.put("mediaStorage", Map.of("status", Files.isWritable(storage) ? "UP" : "DOWN"));
-        body.put("aiEngine", Map.of("status", "NOT_IMPLEMENTED"));
-        body.put("renderEngine", Map.of("status", "NOT_IMPLEMENTED"));
+        body.put("aiEngine", llm.isConfigured() ? Map.of("status", "CONFIGURED", "model", llm.model()) : Map.of("status", "NOT_CONFIGURED"));
+        body.put("renderEngine", ffmpeg.version() != null
+                ? Map.of("status", "UP", "engine", "FFmpeg", "version", ffmpeg.version(), "fireAsset", Files.exists(ffmpeg.fireAsset()) ? "READY" : "GENERATING")
+                : Map.of("status", "DOWN"));
         body.put("timestamp", OffsetDateTime.now());
         return ResponseEntity.status(dbUp ? 200 : 503).body(body);
     }

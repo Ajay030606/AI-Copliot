@@ -10,7 +10,7 @@ public final class TimelineDtos {
     private TimelineDtos() {}
 
     public record ClipResponse(UUID id, UUID trackId, UUID videoId, String videoName, long startMs,
-                               long durationMs, long sourceInMs) {}
+                               long durationMs, long sourceInMs, String effectType, Double opacity) {}
 
     public record TrackResponse(UUID id, String name, TrackType type, int position, boolean muted, boolean locked,
                                 List<ClipResponse> clips) {}
@@ -18,6 +18,8 @@ public final class TimelineDtos {
     public record TimelineResponse(UUID projectId, long durationMs, List<TrackResponse> tracks) {}
 
     public record AddClipRequest(@NotNull UUID trackId, @NotNull UUID videoId, @PositiveOrZero Long startMs) {}
+
+    public record UpdateClipRequest(UUID trackId, @PositiveOrZero Long startMs, Long durationMs, @PositiveOrZero Long sourceInMs) {}
 
     public record UpdateTrackRequest(Boolean muted, Boolean locked) {}
 }

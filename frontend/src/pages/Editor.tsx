@@ -3,6 +3,8 @@ import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { Link, useParams } from "react-router-dom";
 import AssistantPanel from "@/components/editor/AssistantPanel";
 import EditorToolbar from "@/components/editor/EditorToolbar";
+import ExportDialog from "@/components/editor/ExportDialog";
+import { useHealth } from "@/lib/useHealth";
 import EffectsPanel from "@/components/editor/EffectsPanel";
 import Inspector from "@/components/editor/Inspector";
 import MediaPanel from "@/components/editor/MediaPanel";
@@ -43,6 +45,8 @@ export default function Editor() {
   const [preview, setPreview] = useState<PreviewState>({ mediaId: null, mode: null, offsetMs: 0, title: null, seek: null });
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const { health } = useHealth(60000);
   const previewRef = useRef<PreviewHandle>(null);
 
   useEffect(() => { localStorage.setItem(LAST_PROJECT_KEY, projectId); }, [projectId]);
@@ -52,7 +56,14 @@ export default function Editor() {
     let alive = true;
     data.streamUrl(preview.mediaId).then((u) => alive && setPreviewSrc(u)).catch(() => alive && setPreviewSrc(null));
     return () => { alive = false; };
-  }, [preview.mediaId, data]);
+  }, [preview.mediaId, data.streamUrl]);
+
+  const fireOpacity = useMemo(() => {
+    if (!timeline) return null;
+    const hits = timeline.tracks.filter((t) => t.type === "OVERLAY" && !t.muted).flatMap((t) => t.clips)
+      .filter((c) => c.effectType === "overlay.fire" && playheadMs >= c.startMs && playheadMs < c.startMs + c.durationMs);
+    return hits.length ? Math.max(...hits.map((c) => c.opacity ?? 0.85)) : null;
+  }, [timeline, playheadMs]);
 
   const clipTrack = useMemo(
     () => (selectedClip && timeline ? timeline.tracks.find((t) => t.id === selectedClip.trackId) ?? null : null),
@@ -69,7 +80,7 @@ export default function Editor() {
     const hit = timeline.tracks
       .filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted)
       .flatMap((t) => t.clips)
-      .find((c) => ms >= c.startMs && ms < c.startMs + c.durationMs);
+      .find((c) => c.videoId && ms >= c.startMs && ms < c.startMs + c.durationMs);
     if (!hit || !hit.videoId) {
       setPreview({ mediaId: null, mode: "timeline", offsetMs: ms, title: "Gap — no clip at playhead", seek: null });
       return;
@@ -104,7 +115,11 @@ export default function Editor() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === "s") { e.preventDefault(); save(); }
+      else if (mod && ((key === "z" && e.shiftKey) || key === "y")) { e.preventDefault(); if (data.history.canRedo) data.redo(); }
+      else if (mod && key === "z") { e.preventDefault(); if (data.history.canUndo) data.undo(); }
       else if (e.code === "Space") { e.preventDefault(); previewRef.current?.toggle(); }
       else if ((e.key === "Delete" || e.key === "Backspace") && selectedClip) { e.preventDefault(); data.deleteClip(selectedClip.id); }
     };
@@ -124,7 +139,18 @@ export default function Editor() {
 
   return (
     <div data-testid="editor-page" className="flex h-full flex-col">
-      <EditorToolbar project={project} latestVersion={versions[0]} saving={saving} onSave={save} />
+      <EditorToolbar
+        project={project}
+        latestVersion={versions[0]}
+        saving={saving}
+        history={data.history}
+        activeExport={data.exports.find((j) => j.status === "QUEUED" || j.status === "RUNNING")}
+        onSave={save}
+        onUndo={data.undo}
+        onRedo={data.redo}
+        onExport={() => setExportOpen(true)}
+      />
+      <ExportDialog open={exportOpen} onOpenChange={setExportOpen} project={project} timelineMs={timeline.durationMs} jobs={data.exports} live={data.socketOpen} onStart={data.startExport} />
       <PanelGroup direction="vertical" className="min-h-0 flex-1">
         <Panel defaultSize={60} minSize={30}>
           <PanelGroup direction="horizontal">
@@ -156,6 +182,7 @@ export default function Editor() {
                 fps={project.frameRate}
                 seek={preview.seek}
                 offsetMs={preview.offsetMs}
+                fireOpacity={fireOpacity}
                 onTime={(sec) => { if (preview.mode === "timeline" && preview.mediaId) setPlayheadMs(preview.offsetMs + sec * 1000); }}
               />
             </Panel>
@@ -172,7 +199,7 @@ export default function Editor() {
                 <Panel defaultSize={48} minSize={25} className="flex flex-col bg-gs-panel">
                   <PanelHeader tabs={[{ id: "copilot", label: "AI Copilot" }]} active="copilot" onChange={() => {}} />
                   <div className="min-h-0 flex-1">
-                    <AssistantPanel commands={commands} onSend={data.sendCommand} />
+                    <AssistantPanel commands={commands} onSend={data.sendCommand} engineModel={health?.aiEngine.status === "CONFIGURED" ? health.aiEngine.model ?? "AI" : null} />
                   </div>
                 </Panel>
               </PanelGroup>
@@ -191,6 +218,7 @@ export default function Editor() {
             onSelectClip={selectClip}
             onDropMedia={(trackId, mediaId, startMs) => data.addClip(trackId, mediaId, startMs)}
             onUpdateTrack={data.updateTrack}
+            onUpdateClip={data.updateClip}
           />
         </Panel>
       </PanelGroup>

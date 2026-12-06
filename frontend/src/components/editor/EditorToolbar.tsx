@@ -2,16 +2,21 @@ import { ChevronLeft, Download, Redo2, Save, Undo2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Tip } from "@/components/common/Tip";
 import { relativeDate } from "@/lib/format";
-import type { Project, ProjectVersion } from "@/lib/types";
+import type { ExportJob, HistoryStatus, Project, ProjectVersion } from "@/lib/types";
 
 interface Props {
   project: Project;
   latestVersion?: ProjectVersion;
   saving: boolean;
+  history: HistoryStatus;
+  activeExport?: ExportJob;
   onSave: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onExport: () => void;
 }
 
-export default function EditorToolbar({ project, latestVersion, saving, onSave }: Props) {
+export default function EditorToolbar({ project, latestVersion, saving, history, activeExport, onSave, onUndo, onRedo, onExport }: Props) {
   const navigate = useNavigate();
   return (
     <header data-testid="editor-toolbar" className="flex h-11 shrink-0 items-center border-b border-gs-line bg-gs-panel px-2">
@@ -27,12 +32,13 @@ export default function EditorToolbar({ project, latestVersion, saving, onSave }
 
       <div className="mx-4 h-5 w-px bg-gs-line" />
       <div className="flex items-center gap-0.5">
-        <Tip label="Undo — edit history is not implemented yet">
-          <button data-testid="toolbar-undo-button" className="gs-icon-btn" disabled aria-label="Undo"><Undo2 size={15} /></button>
+        <Tip label={history.canUndo ? `Undo ${history.undoLabel} (Ctrl+Z)` : "Nothing to undo"}>
+          <button data-testid="toolbar-undo-button" className="gs-icon-btn" disabled={!history.canUndo} onClick={onUndo} aria-label="Undo"><Undo2 size={15} /></button>
         </Tip>
-        <Tip label="Redo — edit history is not implemented yet">
-          <button data-testid="toolbar-redo-button" className="gs-icon-btn" disabled aria-label="Redo"><Redo2 size={15} /></button>
+        <Tip label={history.canRedo ? `Redo ${history.redoLabel} (Ctrl+Shift+Z)` : "Nothing to redo"}>
+          <button data-testid="toolbar-redo-button" className="gs-icon-btn" disabled={!history.canRedo} onClick={onRedo} aria-label="Redo"><Redo2 size={15} /></button>
         </Tip>
+        {history.canUndo && <span data-testid="toolbar-history-label" className="ml-2 max-w-[260px] truncate text-[11px] text-gs-faint">Last: {history.undoLabel}</span>}
       </div>
 
       <div className="ml-auto flex items-center gap-2">
@@ -44,11 +50,9 @@ export default function EditorToolbar({ project, latestVersion, saving, onSave }
             <Save size={13} /> {saving ? "Saving…" : "Save"}
           </button>
         </Tip>
-        <Tip label="Export needs the FFmpeg render pipeline, which is not built yet">
-          <button data-testid="toolbar-export-button" className="gs-btn gs-btn-primary" disabled>
-            <Download size={13} /> Export
-          </button>
-        </Tip>
+        <button data-testid="toolbar-export-button" className="gs-btn gs-btn-primary min-w-[92px]" onClick={onExport}>
+          <Download size={13} /> {activeExport ? `Export ${Math.round(activeExport.progress * 100)}%` : "Export"}
+        </button>
       </div>
     </header>
   );
