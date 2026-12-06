@@ -12,11 +12,13 @@ interface Props {
   mode: "source" | "timeline" | null;
   aspect: number;
   fps: number;
-  seek: { sec: number; nonce: number } | null;
+  seek: { sec: number; nonce: number; play?: boolean } | null;
+  playheadMs: number;
+  onProgramSeek: (ms: number) => void;
   offsetMs: number;
   fireOpacity: number | null;
   programMs: number;
-  onTime: (sec: number) => void;
+  onTime: (sec: number, playing: boolean) => void;
 }
 
 function useFit(aspect: number) {
@@ -36,7 +38,7 @@ function useFit(aspect: number) {
   return { ref, size };
 }
 
-const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, offsetMs, fireOpacity, programMs, onTime }, handle) {
+const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, offsetMs, fireOpacity, programMs, playheadMs, onProgramSeek, onTime }, handle) {
   const video = useRef<HTMLVideoElement>(null);
   const { ref, size } = useFit(aspect);
   const [playing, setPlaying] = useState(false);
@@ -54,7 +56,7 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
   useEffect(() => {
     const v = video.current;
     if (v && seek && Number.isFinite(seek.sec)) {
-      const apply = () => { v.currentTime = Math.max(0, seek.sec); };
+      const apply = () => { v.currentTime = Math.max(0, seek.sec); if (seek.play) v.play().catch(() => {}); };
       if (v.readyState >= 1) apply(); else v.addEventListener("loadedmetadata", apply, { once: true });
     }
   }, [seek, src]);
@@ -87,7 +89,7 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
               onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)}
               onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-              onTimeUpdate={(e) => { setCurrent(e.currentTarget.currentTime); onTime(e.currentTarget.currentTime); }}
+              onTimeUpdate={(e) => { setCurrent(e.currentTarget.currentTime); onTime(e.currentTarget.currentTime, !e.currentTarget.paused); }}
               onClick={toggle}
             />
           ) : fireOpacity != null ? null : (
@@ -110,8 +112,25 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
           )}
         </div>
       </div>
-      <div className="flex h-10 shrink-0 items-center gap-1 border-t border-gs-line px-3">
-        <span data-testid="preview-timecode" className="w-[96px] font-mono text-[12px] text-gs-sage">{timecode(offsetMs + current * 1000, fps)}</span>
+      <div className="shrink-0 border-t border-gs-line px-3 pt-2">
+        <input
+          data-testid="preview-seek-bar"
+          type="range"
+          min={0}
+          max={Math.max(1, mode === "timeline" ? programMs : duration * 1000)}
+          step={10}
+          value={mode === "timeline" ? playheadMs : current * 1000}
+          disabled={mode === "timeline" ? programMs <= 0 : !src}
+          onChange={(e) => {
+            const ms = Number(e.target.value);
+            if (mode === "timeline") onProgramSeek(ms);
+            else if (video.current) video.current.currentTime = ms / 1000;
+          }}
+          className="h-1 w-full cursor-pointer accent-[#B7C7B0] disabled:cursor-not-allowed disabled:opacity-40"
+        />
+      </div>
+      <div className="flex h-10 shrink-0 items-center gap-1 px-3">
+        <span data-testid="preview-timecode" className="w-[96px] font-mono text-[12px] text-gs-sage">{timecode(mode === "timeline" ? playheadMs : current * 1000, fps)}</span>
         <div className="mx-auto flex items-center gap-0.5">
           <Tip label="Go to start"><button data-testid="preview-start-button" className="gs-icon-btn" disabled={!src} onClick={() => { if (video.current) video.current.currentTime = 0; }}><ChevronFirst size={15} /></button></Tip>
           <Tip label="Previous frame"><button data-testid="preview-prev-frame-button" className="gs-icon-btn" disabled={!src} onClick={() => step(-1)}><StepBack size={14} /></button></Tip>

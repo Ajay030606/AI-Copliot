@@ -33,4 +33,13 @@ public class Video extends BaseEntity {
     private Integer width;
 
     private Integer height;
+
+    @Column(nullable = false)
+    private String status = "READY";
+
+    @Column(name = "thumbnail_key")
+    private String thumbnailKey;
+
+    @Column(name = "video_codec")
+    private String videoCodec;
 }

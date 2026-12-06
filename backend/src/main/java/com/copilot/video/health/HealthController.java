@@ -24,6 +24,9 @@ public class HealthController {
     private final com.copilot.video.ai.LlmClient llm;
     private final com.copilot.video.render.FfmpegService ffmpeg;
 
+    @org.springframework.beans.factory.annotation.Value("${spring.servlet.multipart.max-file-size}")
+    private org.springframework.util.unit.DataSize maxUpload;
+
     @GetMapping
     public ResponseEntity<Map<String, Object>> health() {
         Map<String, Object> db = new LinkedHashMap<>();
@@ -49,7 +52,7 @@ public class HealthController {
         body.put("springBootVersion", SpringBootVersion.getVersion());
         body.put("javaVersion", System.getProperty("java.version"));
         body.put("database", db);
-        body.put("mediaStorage", Map.of("status", Files.isWritable(storage) ? "UP" : "DOWN"));
+        body.put("mediaStorage", Map.of("status", Files.isWritable(storage) ? "UP" : "DOWN", "maxUploadBytes", maxUpload.toBytes()));
         body.put("aiEngine", llm.isConfigured() ? Map.of("status", "CONFIGURED", "model", llm.model()) : Map.of("status", "NOT_CONFIGURED"));
         body.put("renderEngine", ffmpeg.version() != null
                 ? Map.of("status", "UP", "engine", "FFmpeg", "version", ffmpeg.version(), "fireAsset", Files.exists(ffmpeg.fireAsset()) ? "READY" : "GENERATING")

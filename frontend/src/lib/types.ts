@@ -42,6 +42,9 @@ export interface Media {
   durationMs: number | null;
   width: number | null;
   height: number | null;
+  videoCodec: string | null;
+  status: string;
+  hasThumbnail: boolean;
   createdAt: string;
 }
 
@@ -49,12 +52,15 @@ export type TrackType = "VIDEO" | "AUDIO" | "TEXT" | "OVERLAY";
 
 export interface Clip {
   id: string;
+  projectId: string;
   trackId: string;
   videoId: string | null;
   videoName: string | null;
   startMs: number;
   durationMs: number;
   sourceInMs: number;
+  sourceOutMs: number;
+  layer: number;
   effectType: string | null;
   opacity: number | null;
 }
@@ -62,6 +68,7 @@ export interface Clip {
 export interface Track {
   id: string;
   name: string;
+  label: string | null;
   type: TrackType;
   position: number;
   muted: boolean;
@@ -106,7 +113,7 @@ export interface Health {
   springBootVersion: string;
   javaVersion: string;
   database: { status: string; engine?: string; version?: string; appliedMigrations?: number };
-  mediaStorage: { status: string };
+  mediaStorage: { status: string; maxUploadBytes?: number };
   aiEngine: { status: string; model?: string };
   renderEngine: { status: string; version?: string; fireAsset?: string };
   timestamp: string;

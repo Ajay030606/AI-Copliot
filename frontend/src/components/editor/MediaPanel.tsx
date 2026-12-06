@@ -1,7 +1,7 @@
-import { AudioLines, Film, Plus, Trash2, Upload as UploadIcon } from "lucide-react";
+import { AlertTriangle, AudioLines, Film, Plus, Trash2, Upload as UploadIcon, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Tip } from "@/components/common/Tip";
-import type { Upload } from "@/components/editor/useEditorData";
+import { ACCEPTED_EXT, type StreamInfo, type Upload } from "@/components/editor/useEditorData";
 import { bytes, shortTime } from "@/lib/format";
 import type { Media } from "@/lib/types";
 
@@ -11,7 +11,8 @@ interface Props {
   media: Media[];
   uploads: Upload[];
   selectedId: string | null;
-  streamUrl: (id: string) => Promise<string>;
+  streamUrl: (id: string) => Promise<StreamInfo>;
+  onDismissUpload: (key: string) => void;
   onSelect: (m: Media) => void;
   onUpload: (files: File[]) => void;
   onAddToTimeline: (m: Media) => void;
@@ -22,18 +23,18 @@ function Thumb({ m, streamUrl }: { m: Media; streamUrl: Props["streamUrl"] }) {
   const [src, setSrc] = useState<string | null>(null);
   const isVideo = m.contentType.startsWith("video/");
   useEffect(() => {
-    if (isVideo) streamUrl(m.id).then(setSrc).catch(() => setSrc(null));
-  }, [m.id, isVideo, streamUrl]);
+    if (m.hasThumbnail) streamUrl(m.id).then((s) => setSrc(s.thumbnailUrl)).catch(() => setSrc(null));
+  }, [m.id, m.hasThumbnail, streamUrl]);
   return (
     <span className="relative flex h-[38px] w-[64px] shrink-0 items-center justify-center overflow-hidden rounded-[3px] border border-gs-line bg-black">
-      {isVideo && src ? (
-        <video src={`${src}#t=0.5`} preload="metadata" muted playsInline className="h-full w-full object-cover" />
+      {src ? (
+        <img src={src} alt="" className="h-full w-full object-cover" />
       ) : isVideo ? <Film size={14} className="text-gs-faint" /> : <AudioLines size={14} className="text-gs-teal" />}
     </span>
   );
 }
 
-export default function MediaPanel({ media, uploads, selectedId, streamUrl, onSelect, onUpload, onAddToTimeline, onDelete }: Props) {
+export default function MediaPanel({ media, uploads, selectedId, streamUrl, onSelect, onUpload, onAddToTimeline, onDelete, onDismissUpload }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
 
@@ -59,7 +60,7 @@ export default function MediaPanel({ media, uploads, selectedId, streamUrl, onSe
           ref={inputRef}
           data-testid="media-file-input"
           type="file"
-          accept="video/*,audio/*"
+          accept={ACCEPTED_EXT.map((e) => `.${e}`).join(",")}
           multiple
           hidden
           onChange={(e) => { onUpload(Array.from(e.target.files ?? [])); e.target.value = ""; }}
@@ -68,9 +69,23 @@ export default function MediaPanel({ media, uploads, selectedId, streamUrl, onSe
 
       <div className="min-h-0 flex-1 overflow-auto px-1.5 pb-2">
         {uploads.map((u) => (
-          <div key={u.key} data-testid="media-upload-progress" className="mx-1.5 mb-1 rounded-[4px] border border-gs-line bg-gs-bg px-2.5 py-2">
-            <div className="flex justify-between text-[11.5px]"><span className="truncate text-gs-muted">{u.name}</span><span className="font-mono text-gs-faint">{u.progress}%</span></div>
-            <div className="mt-1.5 h-[3px] rounded bg-gs-line"><div className="h-full rounded bg-gs-teal transition-[width] duration-200" style={{ width: `${u.progress}%` }} /></div>
+          <div key={u.key} data-testid="media-upload-progress" data-state={u.state} className={`mx-1.5 mb-1 rounded-[4px] border bg-gs-bg px-2.5 py-2 ${u.state === "failed" ? "border-gs-err/50" : "border-gs-line"}`}>
+            <div className="flex items-center gap-2 text-[11.5px]">
+              {u.state === "failed" && <AlertTriangle size={12} className="shrink-0 text-gs-err" />}
+              <span className="truncate text-gs-muted">{u.name}</span>
+              <span className="ml-auto shrink-0 font-mono text-[10.5px] text-gs-faint">{bytes(u.sizeBytes)}</span>
+              {u.state === "failed" && (
+                <button data-testid="media-upload-dismiss" className="gs-icon-btn h-5 w-5" onClick={() => onDismissUpload(u.key)} aria-label="Dismiss"><X size={11} /></button>
+              )}
+            </div>
+            {u.state === "failed" ? (
+              <div data-testid="media-upload-error" className="mt-1 text-[11px] text-[#e0a29d]">{u.error}</div>
+            ) : (
+              <>
+                <div className="mt-1.5 h-[3px] rounded bg-gs-line"><div className={`h-full rounded transition-[width] duration-200 ${u.state === "processing" ? "animate-pulse bg-gs-sage" : "bg-gs-teal"}`} style={{ width: `${u.progress}%` }} /></div>
+                <div data-testid="media-upload-status" className="mt-1 text-[10.5px] text-gs-faint">{u.state === "processing" ? "Processing on server — reading metadata…" : `Uploading ${u.progress}%`}</div>
+              </>
+            )}
           </div>
         ))}
 
@@ -81,8 +96,8 @@ export default function MediaPanel({ media, uploads, selectedId, streamUrl, onSe
             className="mx-1.5 mt-1 flex w-[calc(100%-12px)] flex-col items-center gap-2 rounded-[4px] border border-dashed border-gs-line px-3 py-8 text-center transition-colors hover:border-[#454c55]"
           >
             <UploadIcon size={16} className="text-gs-faint" />
-            <span className="text-[12px] text-gs-muted">Drop video or audio files here</span>
-            <span className="text-[11px] text-gs-faint">or click to browse</span>
+            <span className="text-[12px] text-gs-muted">Drop MP4, MOV or WebM files here</span>
+            <span className="text-[11px] text-gs-faint">or click to browse · up to 1 GB each</span>
           </button>
         )}
 
@@ -104,6 +119,10 @@ export default function MediaPanel({ media, uploads, selectedId, streamUrl, onSe
               <div className="truncate font-mono text-[10.5px] text-gs-faint">
                 {m.durationMs != null ? shortTime(m.durationMs) : "--:--"}
                 {m.width ? ` · ${m.width}×${m.height}` : ""} · {bytes(m.sizeBytes)}
+              </div>
+              <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider">
+                <span data-testid={`media-status-${m.id}`} className="text-gs-teal">{m.status === "READY" ? "Ready" : m.status}</span>
+                {m.videoCodec && <span className="text-gs-faint">{m.videoCodec}</span>}
               </div>
             </div>
             <div className="flex opacity-0 transition-opacity group-hover:opacity-100">

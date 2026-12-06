@@ -89,7 +89,7 @@ public class HistoryService {
         return new HistoryStatus(!undo.isEmpty(), !redo.isEmpty(), undo.isEmpty() ? null : undo.get(0), redo.isEmpty() ? null : redo.get(0));
     }
 
-    private void restore(UUID projectId, TimelineState state) {
+    public void restore(UUID projectId, TimelineState state) {
         em.flush();
         String clipIds = "SELECT c.id FROM timeline_clips c JOIN timeline_tracks t ON t.id = c.track_id WHERE t.project_id = ?";
         jdbc.update("DELETE FROM effects WHERE clip_id IN (" + clipIds + ")", projectId);

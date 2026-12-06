@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { Link, useParams } from "react-router-dom";
+import { toast } from "sonner";
 import AssistantPanel from "@/components/editor/AssistantPanel";
 import EditorToolbar from "@/components/editor/EditorToolbar";
 import ExportDialog from "@/components/editor/ExportDialog";
@@ -19,7 +20,8 @@ interface PreviewState {
   mode: "source" | "timeline" | null;
   offsetMs: number;
   title: string | null;
-  seek: { sec: number; nonce: number } | null;
+  endMs: number;
+  seek: { sec: number; nonce: number; play?: boolean } | null;
 }
 
 function PanelHeader({ tabs, active, onChange }: { tabs: { id: string; label: string }[]; active: string; onChange: (id: string) => void }) {
@@ -42,7 +44,7 @@ export default function Editor() {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
   const [playheadMs, setPlayheadMs] = useState(0);
-  const [preview, setPreview] = useState<PreviewState>({ mediaId: null, mode: null, offsetMs: 0, title: null, seek: null });
+  const [preview, setPreview] = useState<PreviewState>({ mediaId: null, mode: null, offsetMs: 0, title: null, endMs: 0, seek: null });
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -54,7 +56,7 @@ export default function Editor() {
   useEffect(() => {
     if (!preview.mediaId) { setPreviewSrc(null); return; }
     let alive = true;
-    data.streamUrl(preview.mediaId).then((u) => alive && setPreviewSrc(u)).catch(() => alive && setPreviewSrc(null));
+    data.streamUrl(preview.mediaId).then((s) => alive && setPreviewSrc(s.url)).catch(() => alive && setPreviewSrc(null));
     return () => { alive = false; };
   }, [preview.mediaId, data.streamUrl]);
 
@@ -74,7 +76,7 @@ export default function Editor() {
     [selectedClip, timeline],
   );
 
-  const loadTimelineAt = useCallback((ms: number) => {
+  const loadTimelineAt = useCallback((ms: number, play = false) => {
     setPlayheadMs(ms);
     if (!timeline) return;
     const hit = timeline.tracks
@@ -82,22 +84,32 @@ export default function Editor() {
       .flatMap((t) => t.clips)
       .find((c) => c.videoId && ms >= c.startMs && ms < c.startMs + c.durationMs);
     if (!hit || !hit.videoId) {
-      setPreview({ mediaId: null, mode: "timeline", offsetMs: ms, title: "Gap — no clip at playhead", seek: null });
+      setPreview({ mediaId: null, mode: "timeline", offsetMs: ms, title: "Gap — no clip at playhead", endMs: 0, seek: null });
       return;
     }
     const offsetMs = hit.startMs - hit.sourceInMs;
-    setPreview({ mediaId: hit.videoId, mode: "timeline", offsetMs, title: hit.videoName, seek: { sec: (ms - offsetMs) / 1000, nonce: Date.now() } });
+    setPreview({ mediaId: hit.videoId, mode: "timeline", offsetMs, title: hit.videoName, endMs: hit.startMs + hit.durationMs,
+      seek: { sec: (ms - offsetMs) / 1000, nonce: Date.now(), play } });
   }, [timeline]);
 
   const selectMedia = (m: Media) => {
     setSelectedMedia(m);
     setSelectedClipId(null);
-    setPreview({ mediaId: m.id, mode: "source", offsetMs: 0, title: m.originalFilename, seek: { sec: 0, nonce: Date.now() } });
+    setPreview({ mediaId: m.id, mode: "source", offsetMs: 0, title: m.originalFilename, endMs: 0, seek: { sec: 0, nonce: Date.now() } });
   };
 
   const selectClip = (c: Clip | null) => {
     setSelectedClipId(c?.id ?? null);
     if (c) loadTimelineAt(playheadMs >= c.startMs && playheadMs < c.startMs + c.durationMs ? playheadMs : c.startMs);
+  };
+
+  const splitAtPlayhead = async () => {
+    if (!timeline) return;
+    const inside = (c: Clip) => playheadMs > c.startMs && playheadMs < c.startMs + c.durationMs;
+    const targets = selectedClip ? (inside(selectedClip) ? [selectedClip] : [])
+      : timeline.tracks.filter((t) => !t.locked).flatMap((t) => t.clips).filter(inside);
+    if (!targets.length) { toast.error(selectedClip ? "Move the playhead inside the selected clip to split it" : "No clip under the playhead"); return; }
+    for (const c of targets) await data.splitClip(c.id, playheadMs);
   };
 
   const addToTimeline = (m: Media) => {
@@ -120,6 +132,7 @@ export default function Editor() {
       if (mod && key === "s") { e.preventDefault(); save(); }
       else if (mod && ((key === "z" && e.shiftKey) || key === "y")) { e.preventDefault(); if (data.history.canRedo) data.redo(); }
       else if (mod && key === "z") { e.preventDefault(); if (data.history.canUndo) data.undo(); }
+      else if (!mod && key === "s") { e.preventDefault(); splitAtPlayhead(); }
       else if (e.code === "Space") { e.preventDefault(); previewRef.current?.toggle(); }
       else if ((e.key === "Delete" || e.key === "Backspace") && selectedClip) { e.preventDefault(); data.deleteClip(selectedClip.id); }
     };
@@ -165,6 +178,7 @@ export default function Editor() {
                     streamUrl={data.streamUrl}
                     onSelect={selectMedia}
                     onUpload={data.uploadFiles}
+                    onDismissUpload={data.dismissUpload}
                     onAddToTimeline={addToTimeline}
                     onDelete={(m) => { if (selectedMedia?.id === m.id) setSelectedMedia(null); if (preview.mediaId === m.id) setPreview((p) => ({ ...p, mediaId: null })); data.deleteMedia(m); }}
                   />
@@ -180,11 +194,18 @@ export default function Editor() {
                 mode={preview.mode}
                 aspect={project.width / project.height}
                 programMs={timeline.durationMs}
+                playheadMs={playheadMs}
+                onProgramSeek={(ms) => loadTimelineAt(ms)}
                 fps={project.frameRate}
                 seek={preview.seek}
                 offsetMs={preview.offsetMs}
                 fireOpacity={fireOpacity}
-                onTime={(sec) => { if (preview.mode === "timeline" && preview.mediaId) setPlayheadMs(preview.offsetMs + sec * 1000); }}
+                onTime={(sec, playing) => {
+                  if (preview.mode !== "timeline" || !preview.mediaId) return;
+                  const ms = preview.offsetMs + sec * 1000;
+                  if (ms >= preview.endMs - 15) loadTimelineAt(preview.endMs, playing);
+                  else setPlayheadMs(ms);
+                }}
               />
             </Panel>
             <Handle dir="h" />
@@ -220,6 +241,8 @@ export default function Editor() {
             onDropMedia={(trackId, mediaId, startMs) => data.addClip(trackId, mediaId, startMs)}
             onUpdateTrack={data.updateTrack}
             onUpdateClip={data.updateClip}
+            onSplit={splitAtPlayhead}
+            onDeleteSelected={() => selectedClip && data.deleteClip(selectedClip.id)}
           />
         </Panel>
       </PanelGroup>

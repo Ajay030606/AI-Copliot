@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage, eventsSocketUrl, tokenStore } from "@/lib/api";
-import { readMediaMetadata } from "@/lib/format";
 import type { ClipPatch, EditingCommand, ExportJob, HistoryStatus, Media, Project, ProjectVersion, Timeline } from "@/lib/types";
 
 export interface Upload {
   key: string;
   name: string;
+  sizeBytes: number;
   progress: number;
+  state: "uploading" | "processing" | "failed";
+  error?: string;
 }
+
+export interface StreamInfo { url: string; thumbnailUrl: string | null }
+
+export const ACCEPTED_EXT = ["mp4", "m4v", "mov", "webm", "mp3", "wav", "m4a", "aac", "ogg"];
+export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 
 export function useEditorData(projectId: string) {
   const [project, setProject] = useState<Project | null>(null);
@@ -21,7 +28,7 @@ export function useEditorData(projectId: string) {
   const [history, setHistory] = useState<HistoryStatus>({ canUndo: false, canRedo: false, undoLabel: null, redoLabel: null });
   const [exportsList, setExports] = useState<ExportJob[]>([]);
   const [socketOpen, setSocketOpen] = useState(false);
-  const streamCache = useRef(new Map<string, Promise<string>>());
+  const streamCache = useRef(new Map<string, Promise<StreamInfo>>());
 
   const reloadTimeline = useCallback(
     () => Promise.all([api.getTimeline(projectId), api.history(projectId)]).then(([t, h]) => { setTimeline(t); setHistory(h); }),
@@ -81,25 +88,36 @@ export function useEditorData(projectId: string) {
   const uploadFiles = useCallback(async (files: File[]) => {
     for (const file of files) {
       const key = `${file.name}-${Date.now()}-${Math.random()}`;
-      setUploads((u) => [...u, { key, name: file.name, progress: 0 }]);
+      const patch = (p: Partial<Upload>) => setUploads((u) => u.map((x) => (x.key === key ? { ...x, ...p } : x)));
+      setUploads((u) => [...u, { key, name: file.name, sizeBytes: file.size, progress: 0, state: "uploading" }]);
+      const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+      if (!ACCEPTED_EXT.includes(ext)) { patch({ state: "failed", error: "Unsupported type — use MP4, MOV or WebM (or MP3/WAV/M4A/AAC/OGG audio)" }); continue; }
+      if (file.size > MAX_UPLOAD_BYTES) { patch({ state: "failed", error: "File is larger than the 1 GB limit" }); continue; }
       try {
-        const meta = await readMediaMetadata(file);
         const form = new FormData();
         form.append("file", file);
-        if (meta.durationMs) form.append("durationMs", String(meta.durationMs));
-        if (meta.width) form.append("width", String(meta.width));
-        if (meta.height) form.append("height", String(meta.height));
-        const created = await api.uploadMedia(projectId, form, (pct) =>
-          setUploads((u) => u.map((x) => (x.key === key ? { ...x, progress: pct } : x))));
+        const created = await api.uploadMedia(projectId, form, (pct) => patch(pct >= 100 ? { progress: 100, state: "processing" } : { progress: pct }));
         setMedia((m) => [created, ...m]);
+        setUploads((u) => u.filter((x) => x.key !== key));
         toast.success(`Imported ${created.originalFilename}`);
       } catch (e) {
-        toast.error(`${file.name}: ${errorMessage(e, "upload failed")}`);
-      } finally {
-        setUploads((u) => u.filter((x) => x.key !== key));
+        patch({ state: "failed", error: errorMessage(e, "Upload failed") });
       }
     }
   }, [projectId]);
+
+  const dismissUpload = useCallback((key: string) => setUploads((u) => u.filter((x) => x.key !== key)), []);
+
+  const splitClip = useCallback(async (clipId: string, atMs: number) => {
+    try {
+      await api.splitClip(projectId, clipId, Math.round(atMs));
+      await reloadTimeline();
+      return true;
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not split clip"));
+      return false;
+    }
+  }, [projectId, reloadTimeline]);
 
   const deleteMedia = useCallback(async (m: Media) => {
     try {
@@ -185,7 +203,7 @@ export function useEditorData(projectId: string) {
 
   return {
     project, media, timeline, commands, versions, uploads, notFound, history, exports: exportsList, socketOpen,
-    streamUrl, uploadFiles, deleteMedia, addClip, updateClip, deleteClip, updateTrack, sendCommand, saveVersion,
+    streamUrl, uploadFiles, dismissUpload, splitClip, deleteMedia, addClip, updateClip, deleteClip, updateTrack, sendCommand, saveVersion,
     undo: () => undoRedo("undo"), redo: () => undoRedo("redo"), startExport,
   };
 }

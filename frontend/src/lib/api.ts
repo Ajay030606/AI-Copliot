@@ -63,7 +63,9 @@ export const api = {
     })),
   deleteMedia: (pid: string, mid: string) => http.delete(`/projects/${pid}/media/${mid}`),
   streamUrl: (pid: string, mid: string) =>
-    d<{ url: string }>(http.get(`/projects/${pid}/media/${mid}/stream-url`)).then((r) => `${BACKEND_URL}${r.url}`),
+    d<{ url: string; thumbnailUrl: string | null }>(http.get(`/projects/${pid}/media/${mid}/stream-url`))
+      .then((r) => ({ url: `${BACKEND_URL}${r.url}`, thumbnailUrl: r.thumbnailUrl ? `${BACKEND_URL}${r.thumbnailUrl}` : null })),
+  splitClip: (pid: string, cid: string, atMs: number) => d<Clip[]>(http.post(`/projects/${pid}/timeline/clips/${cid}/split`, { atMs })),
 
   getTimeline: (pid: string) => d<Timeline>(http.get(`/projects/${pid}/timeline`)),
   addClip: (pid: string, body: { trackId: string; videoId: string; startMs?: number }) =>

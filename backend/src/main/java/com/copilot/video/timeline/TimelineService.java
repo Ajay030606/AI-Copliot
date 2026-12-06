@@ -32,20 +32,23 @@ public class TimelineService {
     private final HistoryService history;
     private final ObjectMapper mapper;
 
-    private record DefaultTrack(String name, TrackType type) {}
+    private record DefaultTrack(String name, String label, TrackType type) {}
 
     private static final List<DefaultTrack> DEFAULT_TRACKS = List.of(
-            new DefaultTrack("T1", TrackType.TEXT),
-            new DefaultTrack("V2", TrackType.OVERLAY),
-            new DefaultTrack("V1", TrackType.VIDEO),
-            new DefaultTrack("A1", TrackType.AUDIO),
-            new DefaultTrack("A2", TrackType.AUDIO));
+            new DefaultTrack("T1", "Text & Captions", TrackType.TEXT),
+            new DefaultTrack("V3", "Effects & Overlays", TrackType.OVERLAY),
+            new DefaultTrack("V2", "Secondary Video", TrackType.VIDEO),
+            new DefaultTrack("V1", "Main Video", TrackType.VIDEO),
+            new DefaultTrack("A1", "Original Audio", TrackType.AUDIO),
+            new DefaultTrack("A2", "Background Music", TrackType.AUDIO),
+            new DefaultTrack("A3", "Sound Effects", TrackType.AUDIO));
 
     public void createDefaultTracks(Project project) {
         for (int i = 0; i < DEFAULT_TRACKS.size(); i++) {
             TimelineTrack t = new TimelineTrack();
             t.setProject(project);
             t.setName(DEFAULT_TRACKS.get(i).name());
+            t.setLabel(DEFAULT_TRACKS.get(i).label());
             t.setTrackType(DEFAULT_TRACKS.get(i).type());
             t.setPosition(i);
             tracks.save(t);
@@ -62,7 +65,7 @@ public class TimelineService {
                 .map(c -> toClip(c, effectByClip.get(c.getId())))
                 .collect(Collectors.groupingBy(ClipResponse::trackId));
         List<TrackResponse> trackList = tracks.findByProject_IdOrderByPositionAsc(projectId).stream()
-                .map(t -> new TrackResponse(t.getId(), t.getName(), t.getTrackType(), t.getPosition(), t.isMuted(),
+                .map(t -> new TrackResponse(t.getId(), t.getName(), t.getLabel(), t.getTrackType(), t.getPosition(), t.isMuted(),
                         t.isLocked(), byTrack.getOrDefault(t.getId(), List.of())))
                 .toList();
         long duration = byTrack.values().stream().flatMap(List::stream)
@@ -93,48 +96,6 @@ public class TimelineService {
         clip = clips.save(clip);
         history.record(projectId, "Add clip " + video.getOriginalFilename(), before);
         return toClip(clip, null);
-    }
-
-    /** Places a generated-effect clip (no source media) on the overlay track. */
-    @Transactional
-    public ClipResponse addEffectClip(UUID projectId, String effectType, long startMs, long durationMs, double opacity, String label) {
-        TimelineTrack track = tracks.findByProject_IdOrderByPositionAsc(projectId).stream()
-                .filter(t -> t.getTrackType() == TrackType.OVERLAY).findFirst()
-                .orElseThrow(() -> ApiException.notFound("Overlay track"));
-        ensureUnlocked(track);
-        if (durationMs < MIN_CLIP_MS) throw ApiException.badRequest("Effect is too short");
-        TimelineState before = history.capture(projectId);
-        ensureNoOverlap(track, null, startMs, durationMs);
-        TimelineClip clip = new TimelineClip();
-        clip.setTrack(track);
-        clip.setStartMs(startMs);
-        clip.setDurationMs(durationMs);
-        clip.setSourceInMs(0);
-        clip = clips.save(clip);
-        Effect e = new Effect();
-        e.setProject(track.getProject());
-        e.setClip(clip);
-        e.setEffectType(effectType);
-        e.setParameters(params(opacity));
-        e.setStartMs(startMs);
-        e.setEndMs(startMs + durationMs);
-        effects.save(e);
-        history.record(projectId, label, before);
-        return toClip(clip, e);
-    }
-
-    /** Sets opacity on all effect clips of a type; returns how many were changed. */
-    @Transactional
-    public int setEffectOpacity(UUID projectId, String effectType, double opacity, String label) {
-        tracks.findByProject_IdOrderByPositionAsc(projectId).stream()
-                .filter(t -> t.getTrackType() == TrackType.OVERLAY).forEach(TimelineService::ensureUnlocked);
-        TimelineState before = history.capture(projectId);
-        List<Effect> list = effects.findByProject_IdOrderByStartMsAsc(projectId).stream()
-                .filter(e -> e.getEffectType().equals(effectType)).toList();
-        list.forEach(e -> e.setParameters(params(opacity)));
-        effects.saveAll(list);
-        history.record(projectId, label, before);
-        return list.size();
     }
 
     @Transactional
@@ -177,6 +138,97 @@ public class TimelineService {
     }
 
     @Transactional
+    public List<ClipResponse> splitClip(UUID projectId, UUID clipId, UUID userId, long atMs) {
+        owned(projectId, userId);
+        TimelineClip clip = clips.findByIdAndTrack_Project_Id(clipId, projectId).orElseThrow(() -> ApiException.notFound("Clip"));
+        ensureUnlocked(clip.getTrack());
+        long offset = atMs - clip.getStartMs();
+        if (offset < MIN_CLIP_MS || clip.getDurationMs() - offset < MIN_CLIP_MS) {
+            throw ApiException.badRequest("The split point must be inside the clip, at least " + MIN_CLIP_MS + " ms from either edge");
+        }
+        TimelineState before = history.capture(projectId);
+        Effect effect = effectOf(projectId, clip.getId());
+        TimelineClip right = new TimelineClip();
+        right.setTrack(clip.getTrack());
+        right.setVideo(clip.getVideo());
+        right.setStartMs(atMs);
+        right.setDurationMs(clip.getDurationMs() - offset);
+        right.setSourceInMs(clip.getVideo() != null ? clip.getSourceInMs() + offset : 0);
+        right = clips.save(right);
+        clip.setDurationMs(offset);
+        clips.save(clip);
+        Effect rightEffect = null;
+        if (effect != null) {
+            effect.setEndMs(atMs);
+            effects.save(effect);
+            rightEffect = new Effect();
+            rightEffect.setProject(effect.getProject());
+            rightEffect.setClip(right);
+            rightEffect.setEffectType(effect.getEffectType());
+            rightEffect.setParameters(effect.getParameters());
+            rightEffect.setStartMs(atMs);
+            rightEffect.setEndMs(atMs + right.getDurationMs());
+            effects.save(rightEffect);
+        }
+        history.record(projectId, "Split " + clipName(clip, effect), before);
+        return List.of(toClip(clip, effect), toClip(right, rightEffect));
+    }
+
+    /** Replaces the whole clip layout in one validated, undoable step (effects stay attached by clip id). */
+    @Transactional
+    public TimelineResponse saveState(UUID projectId, UUID userId, SaveTimelineRequest req) {
+        owned(projectId, userId);
+        Map<UUID, TimelineTrack> trackMap = tracks.findByProject_IdOrderByPositionAsc(projectId).stream()
+                .collect(Collectors.toMap(TimelineTrack::getId, t -> t));
+        Map<UUID, Video> videoMap = videos.findByProject_IdOrderByCreatedAtDesc(projectId).stream()
+                .collect(Collectors.toMap(Video::getId, v -> v));
+        TimelineState before = history.capture(projectId);
+        Map<UUID, TimelineState.ClipState> existing = before.clips().stream()
+                .collect(Collectors.toMap(TimelineState.ClipState::id, c -> c));
+        List<TimelineState.ClipState> next = new ArrayList<>();
+        Set<UUID> seen = new HashSet<>();
+        for (ClipState c : req.clips()) {
+            TimelineTrack t = Optional.ofNullable(trackMap.get(c.trackId())).orElseThrow(() -> ApiException.notFound("Track"));
+            if (c.durationMs() < MIN_CLIP_MS) throw ApiException.badRequest("Clips must be at least " + MIN_CLIP_MS + " ms long");
+            TimelineState.ClipState old = c.id() != null ? existing.get(c.id()) : null;
+            UUID id = old != null && seen.add(c.id()) ? c.id() : UUID.randomUUID();
+            if (c.videoId() != null) {
+                Video v = Optional.ofNullable(videoMap.get(c.videoId())).orElseThrow(() -> ApiException.notFound("Media"));
+                ensureCompatible(t, v);
+                if (v.getDurationMs() != null && c.sourceInMs() + c.durationMs() > v.getDurationMs()) {
+                    throw ApiException.badRequest("A clip exceeds the length of " + v.getOriginalFilename());
+                }
+            } else if (old == null || old.effects().isEmpty() || t.getTrackType() != TrackType.OVERLAY) {
+                throw ApiException.badRequest("Clips without media must be existing effect clips on the overlay track");
+            }
+            List<TimelineState.EffectState> fx = old == null || !id.equals(c.id()) ? List.of() : old.effects().stream()
+                    .map(e -> new TimelineState.EffectState(e.id(), e.type(), e.parameters(), c.startMs(), c.startMs() + c.durationMs())).toList();
+            next.add(new TimelineState.ClipState(id, t.getId(), c.videoId(), c.startMs(), c.durationMs(), c.sourceInMs(), fx));
+        }
+        for (TimelineTrack t : trackMap.values()) {
+            List<TimelineState.ClipState> onTrack = next.stream().filter(c -> c.trackId().equals(t.getId()))
+                    .sorted(Comparator.comparingLong(TimelineState.ClipState::startMs)).toList();
+            for (int i = 1; i < onTrack.size(); i++) {
+                if (onTrack.get(i).startMs() < onTrack.get(i - 1).startMs() + onTrack.get(i - 1).durationMs()) {
+                    throw new ApiException(HttpStatus.CONFLICT, "Clips overlap on " + t.getName());
+                }
+            }
+            if (t.isLocked()) {
+                Set<TimelineState.ClipState> was = before.clips().stream().filter(c -> c.trackId().equals(t.getId())).collect(Collectors.toSet());
+                if (!was.equals(new HashSet<>(onTrack))) throw new ApiException(HttpStatus.CONFLICT, "Track " + t.getName() + " is locked");
+            }
+        }
+        history.restore(projectId, new TimelineState(before.tracks(), next));
+        history.record(projectId, "Save timeline", before);
+        return getTimeline(projectId, userId);
+    }
+
+    private Effect effectOf(UUID projectId, UUID clipId) {
+        return effects.findByProject_IdOrderByStartMsAsc(projectId).stream()
+                .filter(e -> e.getClip() != null && e.getClip().getId().equals(clipId)).findFirst().orElse(null);
+    }
+
+    @Transactional
     public void deleteClip(UUID projectId, UUID clipId, UUID userId) {
         owned(projectId, userId);
         TimelineClip clip = clips.findByIdAndTrack_Project_Id(clipId, projectId)
@@ -200,7 +252,7 @@ public class TimelineService {
         tracks.save(t);
         String label = req.locked() != null ? (t.isLocked() ? "Lock " : "Unlock ") : (t.isMuted() ? "Mute " : "Unmute ");
         history.record(projectId, label + t.getName(), before);
-        return new TrackResponse(t.getId(), t.getName(), t.getTrackType(), t.getPosition(), t.isMuted(), t.isLocked(), List.of());
+        return new TrackResponse(t.getId(), t.getName(), t.getLabel(), t.getTrackType(), t.getPosition(), t.isMuted(), t.isLocked(), List.of());
     }
 
     private TimelineTrack track(UUID projectId, UUID trackId) {
@@ -232,10 +284,6 @@ public class TimelineService {
         if (track.isLocked()) throw new ApiException(HttpStatus.CONFLICT, "Track " + track.getName() + " is locked");
     }
 
-    private String params(double opacity) {
-        return "{\"opacity\":" + Math.max(0, Math.min(1, opacity)) + "}";
-    }
-
     private Double opacity(Effect e) {
         try {
             return mapper.readTree(e.getParameters()).path("opacity").asDouble(1.0);
@@ -250,9 +298,9 @@ public class TimelineService {
 
     private ClipResponse toClip(TimelineClip c, Effect e) {
         Video v = c.getVideo();
-        return new ClipResponse(c.getId(), c.getTrack().getId(), v != null ? v.getId() : null,
+        return new ClipResponse(c.getId(), c.getTrack().getProject().getId(), c.getTrack().getId(), v != null ? v.getId() : null,
                 v != null ? v.getOriginalFilename() : e != null ? EffectNames.label(e.getEffectType()) : null,
-                c.getStartMs(), c.getDurationMs(), c.getSourceInMs(),
+                c.getStartMs(), c.getDurationMs(), c.getSourceInMs(), c.getSourceInMs() + c.getDurationMs(), c.getTrack().getPosition(),
                 e != null ? e.getEffectType() : null, e != null ? opacity(e) : null);
     }
 }

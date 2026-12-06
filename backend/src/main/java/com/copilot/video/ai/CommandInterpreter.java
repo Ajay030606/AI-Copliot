@@ -2,116 +2,82 @@ package com.copilot.video.ai;
 
 import com.copilot.video.command.CommandStatus;
 import com.copilot.video.common.ApiException;
-import com.copilot.video.timeline.EffectNames;
-import com.copilot.video.timeline.TimelineDtos.ClipResponse;
-import com.copilot.video.timeline.TimelineDtos.TimelineResponse;
 import com.copilot.video.timeline.TimelineService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
-/** Uses the LLM to translate a natural-language command into timeline actions, then applies them. */
+/** Uses the LLM to translate a natural-language command into timeline operations, then applies them atomically. */
 @Service
 @RequiredArgsConstructor
 public class CommandInterpreter {
-    private static final long MAX_EFFECT_MS = 10 * 60 * 1000;
-
     private static final String SYSTEM = """
-            You translate natural-language video editing instructions into JSON actions for a multi-track timeline editor.
-            Only these actions exist:
-              {"type":"add_fire_overlay","startSec":number,"endSec":number,"opacity":number 0-1 (default 0.85)}
-              {"type":"set_fire_opacity","opacity":number 0-1}
-            Rules:
-            - Parse times like "10 to 15 seconds", "0:10-0:15", "from 1:02 for 3 seconds". Seconds may be decimals.
-            - If no time is given for a fire overlay, use startSec 0 and endSec = min(5, timeline duration) (or 5 if the timeline is empty).
-            - For relative opacity changes ("reduce", "lower", "make it subtle", "increase") compute the new absolute value from the current fire opacity in the context (reduce ≈ current × 0.6, increase ≈ min(1, current × 1.4)).
-            - set_fire_opacity only makes sense if fire overlays exist; otherwise return no actions and explain in "unsupported".
-            - Anything else (other overlays, transitions, colour grades, text, cuts, speed, audio...) is not built yet: return no actions and a short reason in "unsupported".
+            You are the command engine of a multi-track video editor. Convert the user's instruction into a JSON list of
+            timeline operations using ONLY the ids given in the context (media "m#", clips "c#", tracks by name like "V1").
+            Times are in seconds on the timeline. Operations run in order, all-or-nothing.
+
+            Operations:
+              {"type":"merge_media","media":["m1","m2"] (optional; omit = all videos in upload order),"track":"V1" (optional),"startSec":0 (optional)}
+                 -> replaces the track's clips with the videos placed back-to-back. Use for "merge/join/combine/stitch the videos".
+              {"type":"append_media","media":"m1","track":"V1" (optional),"startSec":n (optional; omit = end of track)}
+              {"type":"remove_clip","clip":"c1"}
+              {"type":"move_clip","clip":"c1","startSec":n,"track":"V2" (optional)}
+              {"type":"trim_clip","clip":"c1","newStartSec":n (optional),"newEndSec":n (optional)}   (timeline in/out points of the clip)
+              {"type":"split_clip","atSec":n,"clip":"c1" (optional; omit = every clip under that time)}
+              {"type":"delete_range","startSec":n,"endSec":n,"ripple":true}   (cut a time span from all unlocked tracks; ripple closes the gap)
+              {"type":"close_gaps","track":"V1" (optional; omit = all video/audio tracks)}
+              {"type":"reorder_clips","clips":["c2","c1"]}   (same track; laid back-to-back in this order)
+              {"type":"duplicate_clip","clip":"c1","startSec":n (optional)}
+              {"type":"set_track","track":"A1","muted":true|false (optional),"locked":true|false (optional)}   (muted = hidden for video tracks)
+              {"type":"add_fire_overlay","startSec":n,"endSec":n,"opacity":0-1 (default 0.85)}
+              {"type":"set_fire_opacity","opacity":0-1}   (relative: reduce ≈ current×0.6, increase ≈ min(1,current×1.4))
+              {"type":"remove_fire_overlays"}
+
+            Guidance:
+            - "first/second/last video" means media upload order unless the user clearly means timeline order of clips on V1.
+            - "cut/remove the first 3 seconds" -> delete_range 0..3. "keep only 2s to 8s of c1" -> trim_clip.
+            - "put the second clip first" / "swap" -> reorder_clips. "remove gaps" -> close_gaps.
+            - Clips on the same track must not overlap after the edit; plan moves accordingly.
+            - Never invent ids. If the request needs media that is not in the library, or is ambiguous, return no actions and put a short
+              question or reason in "unsupported".
+            - Not built yet (return no actions + reason): transitions other than cuts, colour grading, text/titles, speed changes,
+              audio volume/fades, crop/zoom/transform, effects other than fire, and exporting (tell the user to press Export).
             Respond with JSON only: {"actions":[...], "reply":"one short sentence describing the edit", "unsupported":null or "reason"}
             """;
 
     private final LlmClient llm;
-    private final TimelineService timeline;
+    private final CommandEditor editor;
     private final ObjectMapper mapper;
 
     public record Outcome(CommandStatus status, String message, String interpretation) {}
 
     public Outcome interpret(UUID projectId, UUID userId, String text) {
-        TimelineResponse tl = timeline.getTimeline(projectId, userId);
+        CommandEditor.Description desc = editor.describe(projectId);
         JsonNode result;
         try {
-            result = llm.completeJson(SYSTEM, context(tl, text));
+            result = llm.completeJson(SYSTEM, mapper.writeValueAsString(java.util.Map.of("context", desc.context(), "instruction", text)));
         } catch (LlmClient.LlmException e) {
             return new Outcome(CommandStatus.FAILED, e.getMessage(), null);
+        } catch (Exception e) {
+            return new Outcome(CommandStatus.FAILED, "Could not prepare the AI request", null);
         }
         String interpretation = result.toString();
-        List<String> done = new ArrayList<>();
-        try {
-            for (JsonNode a : result.path("actions")) {
-                done.add(apply(projectId, a, text));
-            }
-        } catch (ApiException e) {
-            String prefix = done.isEmpty() ? "" : String.join("; ", done) + ". Then failed: ";
-            return new Outcome(CommandStatus.FAILED, prefix + e.getMessage(), interpretation);
-        }
-        if (done.isEmpty()) {
+        JsonNode actions = result.path("actions");
+        if (!actions.isArray() || actions.isEmpty()) {
             String reason = result.path("unsupported").asText("");
             return new Outcome(CommandStatus.UNSUPPORTED,
                     reason.isBlank() || "null".equals(reason) ? "The AI could not map this to a supported edit." : reason, interpretation);
         }
-        return new Outcome(CommandStatus.APPLIED, String.join("; ", done) + ".", interpretation);
-    }
-
-    private String apply(UUID projectId, JsonNode a, String text) {
         String label = "AI: " + (text.length() > 60 ? text.substring(0, 60) + "…" : text);
-        switch (a.path("type").asText()) {
-            case "add_fire_overlay" -> {
-                long start = Math.round(a.path("startSec").asDouble(-1) * 1000);
-                long end = Math.round(a.path("endSec").asDouble(-1) * 1000);
-                double opacity = a.path("opacity").asDouble(0.85);
-                if (start < 0 || end <= start) throw ApiException.badRequest("Invalid time range for the fire overlay");
-                if (end - start > MAX_EFFECT_MS) throw ApiException.badRequest("Fire overlay is limited to 10 minutes");
-                ClipResponse c = timeline.addEffectClip(projectId, EffectNames.FIRE, start, end - start, opacity, label);
-                return String.format("Added Fire Overlay on V2 from %s to %s at %d%% opacity",
-                        secs(c.startMs()), secs(c.startMs() + c.durationMs()), Math.round(opacity * 100));
-            }
-            case "set_fire_opacity" -> {
-                double opacity = Math.max(0, Math.min(1, a.path("opacity").asDouble(-1)));
-                int n = timeline.setEffectOpacity(projectId, EffectNames.FIRE, opacity, label);
-                if (n == 0) throw ApiException.badRequest("There is no fire overlay on the timeline yet");
-                return String.format("Set opacity of %d fire overlay%s to %d%%", n, n == 1 ? "" : "s", Math.round(opacity * 100));
-            }
-            default -> throw ApiException.badRequest("Unknown action from AI: " + a.path("type").asText());
-        }
-    }
-
-    private String context(TimelineResponse tl, String text) {
-        List<Map<String, Object>> fires = new ArrayList<>();
-        tl.tracks().forEach(t -> t.clips().stream().filter(c -> EffectNames.FIRE.equals(c.effectType())).forEach(c -> {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("startSec", c.startMs() / 1000.0);
-            m.put("endSec", (c.startMs() + c.durationMs()) / 1000.0);
-            m.put("opacity", c.opacity());
-            fires.add(m);
-        }));
         try {
-            return mapper.writeValueAsString(Map.of(
-                    "timelineDurationSec", tl.durationMs() / 1000.0,
-                    "fireOverlays", fires,
-                    "instruction", text));
-        } catch (Exception e) {
-            return text;
+            List<String> done = editor.apply(projectId, actions, desc.aliases(), label);
+            return new Outcome(CommandStatus.APPLIED, String.join("; ", done) + ".", interpretation);
+        } catch (ApiException e) {
+            return new Outcome(CommandStatus.FAILED, e.getMessage() + " — no changes were made.", interpretation);
         }
-    }
-
-    private static String secs(long ms) {
-        return String.format("%.1fs", ms / 1000.0);
     }
 }

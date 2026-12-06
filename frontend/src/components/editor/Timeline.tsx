@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Lock, LockOpen, Magnet, MousePointer2, Scissors, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
+import { Eye, EyeOff, Lock, LockOpen, Magnet, MousePointer2, Scissors, Trash2, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Tip } from "@/components/common/Tip";
@@ -6,8 +6,8 @@ import { MEDIA_DRAG_TYPE } from "@/components/editor/MediaPanel";
 import { shortTime, timecode } from "@/lib/format";
 import type { Clip, ClipPatch, Media, Timeline as TimelineData, Track } from "@/lib/types";
 
-const HEADER_W = 160;
-const TRACK_H: Record<Track["type"], number> = { TEXT: 30, OVERLAY: 40, VIDEO: 48, AUDIO: 36 };
+const HEADER_W = 196;
+const TRACK_H: Record<Track["type"], number> = { TEXT: 30, OVERLAY: 38, VIDEO: 46, AUDIO: 34 };
 
 interface Props {
   timeline: TimelineData;
@@ -20,7 +20,11 @@ interface Props {
   onDropMedia: (trackId: string, mediaId: string, startMs: number) => void;
   onUpdateTrack: (trackId: string, body: { muted?: boolean; locked?: boolean }) => void;
   onUpdateClip: (clipId: string, patch: ClipPatch) => Promise<void>;
+  onSplit: () => void;
+  onDeleteSelected: () => void;
 }
+
+interface Ghost { trackId: string; startMs: number; durationMs: number }
 
 export function acceptsMedia(track: Track, m: Media): boolean {
   if (track.type === "TEXT") return false;
@@ -32,7 +36,8 @@ function rulerStep(pxPerSec: number) {
   return [1, 2, 5, 10, 15, 30, 60, 120].find((s) => s * pxPerSec >= 70) ?? 300;
 }
 
-export default function Timeline({ timeline, media, fps, playheadMs, selectedClipId, onSeek, onSelectClip, onDropMedia, onUpdateTrack, onUpdateClip }: Props) {
+export default function Timeline({ timeline, media, fps, playheadMs, selectedClipId, onSeek, onSelectClip, onDropMedia, onUpdateTrack, onUpdateClip, onSplit, onDeleteSelected }: Props) {
+  const [ghost, setGhost] = useState<Ghost | null>(null);
   const [pxPerSec, setPxPerSec] = useState(40);
   const scrollRef = useRef<HTMLDivElement>(null);
   const totalSec = Math.max(120, timeline.durationMs / 1000 + 30);
@@ -42,8 +47,18 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
   const mediaById = useMemo(() => new Map(media.map((m) => [m.id, m])), [media]);
   const edges = useMemo(() => timeline.tracks.flatMap((t) => t.clips.flatMap((c) => [{ id: c.id, ms: c.startMs }, { id: c.id, ms: c.startMs + c.durationMs }])), [timeline]);
   const snapFor = (clipId: string) => [0, playheadMs, ...edges.filter((e) => e.id !== clipId).map((e) => e.ms)];
-  const commit = (c: Clip, d: { startMs: number; durationMs: number; sourceInMs: number }) => {
+  const canDrop = (c: Clip, trackId: string) => {
+    const t = timeline.tracks.find((x) => x.id === trackId);
+    if (!t || t.locked) return false;
+    if (c.effectType) return t.type === "OVERLAY";
+    const m = c.videoId ? mediaById.get(c.videoId) : undefined;
+    if (!m) return false;
+    return m.contentType.startsWith("audio/") ? t.type === "AUDIO" : t.type === "VIDEO" || t.type === "OVERLAY";
+  };
+  const commit = (c: Clip, d: Draft) => {
+    setGhost(null);
     const patch: ClipPatch = {};
+    if (d.trackId !== c.trackId) patch.trackId = d.trackId;
     if (d.startMs !== c.startMs) patch.startMs = d.startMs;
     if (d.durationMs !== c.durationMs) patch.durationMs = d.durationMs;
     if (d.sourceInMs !== c.sourceInMs) patch.sourceInMs = d.sourceInMs;
@@ -68,7 +83,8 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
     <div data-testid="timeline-panel" className="flex h-full flex-col bg-gs-panel">
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-gs-line px-2">
         <Tip label="Selection tool"><button data-testid="timeline-tool-select" className="gs-icon-btn" data-active="true"><MousePointer2 size={14} /></button></Tip>
-        <Tip label="Razor — not implemented yet"><button data-testid="timeline-tool-razor" className="gs-icon-btn" disabled><Scissors size={14} /></button></Tip>
+        <Tip label="Split at playhead (S) — selected clip, or every clip under the playhead"><button data-testid="timeline-split-button" className="gs-icon-btn" onClick={onSplit}><Scissors size={14} /></button></Tip>
+        <Tip label="Delete selected clip (Del)"><button data-testid="timeline-delete-button" className="gs-icon-btn" disabled={!selectedClipId} onClick={onDeleteSelected}><Trash2 size={14} /></button></Tip>
         <Tip label="Snapping to clip edges and playhead is on"><button data-testid="timeline-tool-snap" className="gs-icon-btn" data-active="true"><Magnet size={14} /></button></Tip>
         <div className="mx-2 h-4 w-px bg-gs-line" />
         <span data-testid="timeline-playhead-timecode" className="font-mono text-[12px] text-gs-sage">{timecode(playheadMs, fps)}</span>
@@ -99,12 +115,17 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
               <TrackHeader track={track} onUpdate={onUpdateTrack} />
               <div
                 data-testid={`timeline-lane-${track.name}`}
+                data-lane-track-id={track.id}
                 className={`relative ${track.locked ? "bg-[repeating-linear-gradient(135deg,transparent_0_6px,rgba(255,255,255,0.02)_6px_12px)]" : ""}`}
                 style={{ width }}
                 onDragOver={(e) => { if (e.dataTransfer.types.includes(MEDIA_DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
                 onDrop={(e) => handleDrop(e, track)}
                 onMouseDown={(e) => { if (e.target === e.currentTarget) { onSelectClip(null); onSeek(msFromEvent(e, e.currentTarget)); } }}
               >
+                {ghost?.trackId === track.id && (
+                  <div data-testid="timeline-drop-ghost" className="pointer-events-none absolute bottom-[3px] top-[3px] rounded-[3px] border border-dashed border-gs-sage/80 bg-gs-sage/10"
+                    style={{ left: (ghost.startMs / 1000) * pxPerSec, width: (ghost.durationMs / 1000) * pxPerSec }} />
+                )}
                 {track.clips.map((c) => (
                   <ClipBlock
                     key={c.id}
@@ -116,6 +137,8 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
                     snapPoints={snapFor(c.id)}
                     onSelect={onSelectClip}
                     onCommit={commit}
+                    canDrop={canDrop}
+                    onGhost={setGhost}
                   />
                 ))}
               </div>
@@ -137,7 +160,7 @@ function TrackHeader({ track, onUpdate }: { track: Track; onUpdate: Props["onUpd
   return (
     <div className="sticky left-0 z-[15] flex shrink-0 items-center gap-1 border-r border-gs-line bg-gs-panel px-2" style={{ width: HEADER_W }}>
       <span className={`flex h-5 w-7 items-center justify-center rounded-[3px] font-mono text-[10.5px] font-medium ${track.clips.length ? "bg-gs-tealdeep text-[#a9cfca]" : "bg-gs-raised text-gs-muted"}`}>{track.name}</span>
-      <span className="ml-1 truncate text-[10.5px] uppercase tracking-wider text-gs-faint">{track.type.toLowerCase()}</span>
+      <span data-testid={`track-label-${track.name}`} className="ml-1 truncate text-[10.5px] text-gs-faint">{track.label ?? track.type.toLowerCase()}</span>
       <div className="ml-auto flex">
         <button data-testid={`track-mute-${track.name}`} className="gs-icon-btn h-6 w-6" data-active={track.muted} title={isAudio ? "Mute track" : "Hide track"} onClick={() => onUpdate(track.id, { muted: !track.muted })}>
           {isAudio ? (track.muted ? <VolumeX size={12} /> : <Volume2 size={12} />) : track.muted ? <EyeOff size={12} /> : <Eye size={12} />}
@@ -150,7 +173,7 @@ function TrackHeader({ track, onUpdate }: { track: Track; onUpdate: Props["onUpd
   );
 }
 
-interface Draft { startMs: number; durationMs: number; sourceInMs: number }
+interface Draft { startMs: number; durationMs: number; sourceInMs: number; trackId: string }
 type DragMode = "move" | "trim-l" | "trim-r";
 
 interface ClipBlockProps {
@@ -162,11 +185,13 @@ interface ClipBlockProps {
   snapPoints: number[];
   onSelect: (c: Clip) => void;
   onCommit: (c: Clip, d: Draft) => Promise<void>;
+  canDrop: (c: Clip, trackId: string) => boolean;
+  onGhost: (g: Ghost | null) => void;
 }
 
 const MIN_MS = 100;
 
-function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSelect, onCommit }: ClipBlockProps) {
+function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSelect, onCommit, canDrop, onGhost }: ClipBlockProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const isAudio = track.type === "AUDIO";
   const isEffect = clip.effectType != null;
@@ -187,7 +212,7 @@ function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSe
     if (track.locked) return;
     const x0 = e.clientX;
     let moved = false;
-    let latest: Draft = { startMs: clip.startMs, durationMs: clip.durationMs, sourceInMs: clip.sourceInMs };
+    let latest: Draft = { startMs: clip.startMs, durationMs: clip.durationMs, sourceInMs: clip.sourceInMs, trackId: clip.trackId };
     const onMove = (ev: MouseEvent) => {
       if (!moved && Math.abs(ev.clientX - x0) < 3) return;
       moved = true;
@@ -197,12 +222,16 @@ function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSe
         const snappedStart = snap(start);
         const snappedEnd = snap(start + clip.durationMs) - clip.durationMs;
         start = snappedStart !== start ? snappedStart : snappedEnd !== start ? Math.max(0, snappedEnd) : start;
-        latest = { ...latest, startMs: Math.round(start) };
+        const lane = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("[data-lane-track-id]") as HTMLElement | null;
+        const tid = lane?.dataset.laneTrackId;
+        const trackId = tid && tid !== clip.trackId && canDrop(clip, tid) ? tid : clip.trackId;
+        latest = { ...latest, startMs: Math.round(start), trackId };
+        onGhost(trackId !== clip.trackId ? { trackId, startMs: latest.startMs, durationMs: clip.durationMs } : null);
       } else if (mode === "trim-l") {
         const minD = isEffect ? -clip.startMs : Math.max(-clip.sourceInMs, -clip.startMs);
         const newStart = snap(clip.startMs + Math.min(clip.durationMs - MIN_MS, Math.max(minD, d)));
         const delta = Math.min(clip.durationMs - MIN_MS, Math.max(minD, newStart - clip.startMs));
-        latest = { startMs: Math.round(clip.startMs + delta), durationMs: Math.round(clip.durationMs - delta),
+        latest = { ...latest, startMs: Math.round(clip.startMs + delta), durationMs: Math.round(clip.durationMs - delta),
           sourceInMs: isEffect ? 0 : Math.round(clip.sourceInMs + delta) };
       } else {
         const max = sourceMs != null ? sourceMs - clip.sourceInMs : Number.MAX_SAFE_INTEGER;
@@ -238,6 +267,7 @@ function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSe
       {isEffect && <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-[#c98a4b]/35 to-transparent" />}
       <div className="pointer-events-none relative truncate px-2 pt-[3px] text-[10.5px] font-medium">
         {clip.videoName ?? "Clip"}{isEffect && clip.opacity != null ? ` · ${Math.round(clip.opacity * 100)}%` : ""}
+        <span className="ml-1.5 font-mono text-[9.5px] opacity-70">{(view.durationMs / 1000).toFixed(1)}s</span>
       </div>
       {draft && <div className="pointer-events-none absolute bottom-0.5 left-2 font-mono text-[9.5px] opacity-80">{shortTime(draft.startMs)} · {(draft.durationMs / 1000).toFixed(2)}s</div>}
       {!track.locked && (

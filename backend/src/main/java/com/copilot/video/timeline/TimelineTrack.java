@@ -18,6 +18,8 @@ public class TimelineTrack extends BaseEntity {
     @Column(nullable = false)
     private String name;
 
+    private String label;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "track_type", nullable = false)
     private TrackType trackType;

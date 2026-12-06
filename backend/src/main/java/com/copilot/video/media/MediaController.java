@@ -33,11 +33,22 @@ public class MediaController {
     @ResponseStatus(HttpStatus.CREATED)
     public MediaResponse upload(@PathVariable UUID projectId,
                                 @RequestPart("file") MultipartFile file,
-                                @RequestParam(required = false) Long durationMs,
-                                @RequestParam(required = false) Integer width,
-                                @RequestParam(required = false) Integer height,
                                 @AuthenticationPrincipal AuthUser user) {
-        return service.upload(projectId, user.id(), file, durationMs, width, height);
+        return service.upload(projectId, user.id(), file);
+    }
+
+    @GetMapping("/projects/{projectId}/media/{mediaId}")
+    public MediaResponse get(@PathVariable UUID projectId, @PathVariable UUID mediaId, @AuthenticationPrincipal AuthUser user) {
+        return service.get(projectId, mediaId, user.id());
+    }
+
+    @GetMapping("/media/{mediaId}/thumbnail")
+    public ResponseEntity<Resource> thumbnail(@PathVariable UUID mediaId, @RequestParam(name = "st", required = false) String st) {
+        Video v = service.getForStream(mediaId, st);
+        if (v.getThumbnailKey() == null) throw com.copilot.video.common.ApiException.notFound("Thumbnail");
+        return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
+                .header(HttpHeaders.CACHE_CONTROL, "private, max-age=3600")
+                .body(new FileSystemResource(storage.resolve(v.getThumbnailKey())));
     }
 
     @DeleteMapping("/projects/{projectId}/media/{mediaId}")

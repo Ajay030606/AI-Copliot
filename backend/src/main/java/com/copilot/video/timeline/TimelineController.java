@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -32,6 +33,18 @@ public class TimelineController {
     public ClipResponse updateClip(@PathVariable UUID projectId, @PathVariable UUID clipId,
                                    @Valid @RequestBody UpdateClipRequest req, @AuthenticationPrincipal AuthUser user) {
         return service.updateClip(projectId, clipId, user.id(), req);
+    }
+
+    @PostMapping("/clips/{clipId}/split")
+    public List<ClipResponse> split(@PathVariable UUID projectId, @PathVariable UUID clipId,
+                                    @Valid @RequestBody SplitRequest req, @AuthenticationPrincipal AuthUser user) {
+        return service.splitClip(projectId, clipId, user.id(), req.atMs());
+    }
+
+    @PutMapping
+    public TimelineResponse save(@PathVariable UUID projectId, @Valid @RequestBody SaveTimelineRequest req,
+                                 @AuthenticationPrincipal AuthUser user) {
+        return service.saveState(projectId, user.id(), req);
     }
 
     @DeleteMapping("/clips/{clipId}")

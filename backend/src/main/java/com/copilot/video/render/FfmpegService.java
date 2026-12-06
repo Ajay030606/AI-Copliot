@@ -24,6 +24,9 @@ public class FfmpegService {
             + "*T)+sin(Y/6+12*" + W + "*T)))*(0.75+0.25*sin(X/29+" + W + "*T))-0.32,0,1)";
 
     private final AppProperties props;
+    private final com.fasterxml.jackson.databind.ObjectMapper mapper;
+
+    public record Probe(Long durationMs, Integer width, Integer height, String videoCodec, boolean hasVideo, boolean hasAudio) {}
     private volatile String version;
 
     @PostConstruct
@@ -53,6 +56,40 @@ public class FfmpegService {
         String out = run(List.of(props.render().ffprobePath(), "-v", "error", "-select_streams", "a",
                 "-show_entries", "stream=index", "-of", "csv=p=0", file.toString()), 30);
         return out != null && !out.isBlank();
+    }
+
+    /** Reads real container/stream metadata; null when the file is not readable media. */
+    public Probe probe(Path file) {
+        String out = run(List.of(props.render().ffprobePath(), "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file.toString()), 60);
+        if (out == null) return null;
+        try {
+            var root = mapper.readTree(out);
+            Long dur = null;
+            if (root.path("format").hasNonNull("duration")) dur = Math.round(root.path("format").path("duration").asDouble() * 1000);
+            Integer w = null, h = null;
+            String codec = null;
+            boolean hasVideo = false, hasAudio = false;
+            for (var s : root.path("streams")) {
+                String type = s.path("codec_type").asText();
+                boolean attachedPic = s.path("disposition").path("attached_pic").asInt(0) == 1;
+                if ("video".equals(type) && !attachedPic && !hasVideo) {
+                    hasVideo = true;
+                    w = s.path("width").asInt();
+                    h = s.path("height").asInt();
+                    codec = s.path("codec_name").asText(null);
+                }
+                if ("audio".equals(type)) hasAudio = true;
+            }
+            return (hasVideo || hasAudio) && dur != null && dur > 0 ? new Probe(dur, w, h, codec, hasVideo, hasAudio) : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public boolean thumbnail(Path video, Path out, long durationMs) {
+        String at = String.format(java.util.Locale.ROOT, "%.3f", Math.min(1.0, durationMs / 2000.0));
+        return run(List.of(ffmpeg(), "-y", "-loglevel", "error", "-ss", at, "-i", video.toString(), "-frames:v", "1",
+                "-vf", "scale=320:-2", out.toString()), 60) != null && Files.exists(out);
     }
 
     private void generateFire() {
