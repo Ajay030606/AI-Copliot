@@ -1,6 +1,6 @@
 import axios, { AxiosError } from "axios";
 import type {
-  AiModel, AuthResponse, Clip, EditOperation, EditResult, ClipPatch, EditingCommand, ExportJob, HistoryStatus, EffectDefinition, Health, Media, Project, ProjectInput,
+  AiModel, AuthResponse, Clip, ContentPlatform, ContentTone, EditOperation, EditResult, ClipPatch, EditingCommand, ExportJob, GeneratedContent, HistoryStatus, EffectDefinition, Health, Media, Project, ProjectInput,
   ProjectVersion, Timeline, Track, Transcript, User, VoiceCommandTranscript,
 } from "@/lib/types";
 
@@ -93,6 +93,8 @@ export const api = {
     d<Track>(http.patch(`/projects/${pid}/timeline/tracks/${tid}`, body)),
 
   listCommands: (pid: string) => d<EditingCommand[]>(http.get(`/projects/${pid}/commands`)),
+  generateContent: (pid: string, body: { platform: ContentPlatform; tone: ContentTone; topic: string }) =>
+    d<GeneratedContent>(http.post(`/projects/${pid}/content/generate`, body)),
   transcribeVoiceCommand: (pid: string, audio: Blob, filename: string) => {
     const form = new FormData();
     form.append("audio", audio, filename);

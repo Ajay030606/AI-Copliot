@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import AssistantPanel from "@/components/editor/AssistantPanel";
 import AudioBed from "@/components/editor/AudioBed";
+import ContentAssistantPanel from "@/components/editor/ContentAssistantPanel";
 import { programLook } from "@/components/editor/programLook";
 import TranscriptPanel from "@/components/editor/TranscriptPanel";
 import EditorToolbar from "@/components/editor/EditorToolbar";
@@ -56,6 +57,7 @@ export default function Editor() {
   const data = useEditorData(projectId);
   const { project, media, timeline, commands, versions, uploads } = data;
   const [leftTab, setLeftTab] = useState("media");
+  const [assistantTab, setAssistantTab] = useState("copilot");
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
   const [playheadMs, setPlayheadMs] = useState(0);
@@ -391,9 +393,14 @@ export default function Editor() {
                 </Panel>
                 <Handle dir="v" />
                 <Panel defaultSize={56} minSize={25} className="flex flex-col bg-gs-panel">
-                  <PanelHeader tabs={[{ id: "copilot", label: "AI Copilot" }]} active="copilot" onChange={() => {}} />
+                  <PanelHeader tabs={[{ id: "copilot", label: "AI Copilot" }, { id: "content", label: "Content" }]} active={assistantTab} onChange={setAssistantTab} />
                   <div className="min-h-0 flex-1">
-                    <AssistantPanel projectId={projectId} commands={commands} selectedLabel={selectedLabel} onSend={stableSend} onDecide={stableDecide} />
+                    <div className={assistantTab === "copilot" ? "h-full" : "hidden"}>
+                      <AssistantPanel projectId={projectId} commands={commands} selectedLabel={selectedLabel} onSend={stableSend} onDecide={stableDecide} />
+                    </div>
+                    <div className={assistantTab === "content" ? "h-full" : "hidden"}>
+                      <ContentAssistantPanel projectId={projectId} initialTopic={project.description?.trim() || project.name} />
+                    </div>
                   </div>
                 </Panel>
               </PanelGroup>
