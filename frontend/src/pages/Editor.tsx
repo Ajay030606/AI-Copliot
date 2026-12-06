@@ -34,7 +34,9 @@ interface PreviewState {
   speed: number;
   title: string | null;
   endMs: number;
-  seek: { sec: number; nonce: number; play?: boolean } | null;
+  /** End-of-timeline still frame: the monitor is paused on the last frame and ignores time updates. */
+  hold?: boolean;
+  seek: { sec: number; nonce: number; play?: boolean; pause?: boolean } | null;
 }
 
 function PanelHeader({ tabs, active, onChange }: { tabs: { id: string; label: string }[]; active: string; onChange: (id: string) => void }) {
@@ -103,16 +105,16 @@ export default function Editor() {
       .flatMap((t) => t.clips)
       .find((c) => c.videoId && ms >= c.startMs && ms < c.startMs + c.durationMs);
     if (!hit || !hit.videoId) {
-      // End of timeline: hold the last frame of the final clip instead of showing an empty gap.
+      // End of timeline: hold the last frame of the latest-ending video clip instead of showing an empty gap.
       const last = ms >= timeline.durationMs - 1 ? timeline.tracks.filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted)
-        .flatMap((t) => t.clips).filter((c) => c.videoId && c.startMs + c.durationMs >= timeline.durationMs - 1)[0] : undefined;
+        .flatMap((t) => t.clips).filter((c) => c.videoId).sort((a, b) => (b.startMs + b.durationMs) - (a.startMs + a.durationMs))[0] : undefined;
       if (last?.videoId) {
         setGapPlaying(false);
         const endMs = last.startMs + last.durationMs;
-        setPlayheadMs(endMs);
+        setPlayheadMs(Math.max(endMs, ms));
         setPreview({ mediaId: last.videoId, mode: "timeline", offsetMs: last.startMs - last.sourceInMs, clipStartMs: last.startMs, sourceInMs: last.sourceInMs,
-          speed: last.speed || 1, title: `End · ${last.videoName}`, endMs: endMs + 1,
-          seek: { sec: (last.sourceInMs + Math.max(0, last.durationMs - 40) * (last.speed || 1)) / 1000, nonce: Date.now(), play: false } });
+          speed: last.speed || 1, title: `End · ${last.videoName}`, endMs: endMs + 1, hold: true,
+          seek: { sec: (last.sourceInMs + Math.max(0, last.durationMs - 40) * (last.speed || 1)) / 1000, nonce: Date.now(), play: false, pause: true } });
         return;
       }
       setGapPlaying(play && ms < timeline.durationMs);
@@ -153,7 +155,7 @@ export default function Editor() {
   }, [nextClip, resolve]);
   const boundarySec = preview.mode === "timeline" && preview.mediaId
     ? (preview.sourceInMs + (preview.endMs - preview.clipStartMs) * preview.speed) / 1000 : null;
-  const onBoundary = useCallback(() => loadTimelineAt(preview.endMs, true), [loadTimelineAt, preview.endMs]);
+  const onBoundary = useCallback(() => { if (!preview.hold) loadTimelineAt(preview.endMs, true); }, [loadTimelineAt, preview.endMs, preview.hold]);
 
   // Gaps play as black at real-time speed and continue into the next clip.
   const [gapPlaying, setGapPlaying] = useState(false);
@@ -168,7 +170,7 @@ export default function Editor() {
         const next = ms + dt;
         const upcoming = visualClips.find((c) => c.startMs + c.durationMs > ms);
         if (upcoming && next >= upcoming.startMs) { setGapPlaying(false); window.setTimeout(() => loadTimelineAt(upcoming.startMs, true), 0); return upcoming.startMs; }
-        if (next >= timeline.durationMs) { setGapPlaying(false); return timeline.durationMs; }
+        if (next >= timeline.durationMs) { setGapPlaying(false); window.setTimeout(() => loadTimelineAt(timeline.durationMs), 0); return timeline.durationMs; }
         return next;
       });
     }, 50);
@@ -183,7 +185,7 @@ export default function Editor() {
   const playFromGap = () => {
     if (!timeline) return;
     if (gapPlaying) { setGapPlaying(false); return; }
-    if (playheadMs >= timeline.durationMs - 20) { loadTimelineAt(0, true); return; }
+    if (preview.hold || playheadMs >= timeline.durationMs - 50) { loadTimelineAt(0, true); return; }
     setGapPlaying(true);
   };
 
@@ -342,8 +344,9 @@ export default function Editor() {
                 preloadSrc={preloadSrc}
                 overlayKinds={overlayKinds}
                 gapPlaying={gapPlaying}
+                atEnd={!!preview.hold}
                 onTime={(sec, playing) => {
-                  if (preview.mode !== "timeline" || !preview.mediaId) return;
+                  if (preview.mode !== "timeline" || !preview.mediaId || preview.hold) return;
                   const ms = preview.clipStartMs + (sec * 1000 - preview.sourceInMs) / preview.speed;
                   if (ms >= preview.endMs - 15) loadTimelineAt(preview.endMs, playing);
                   else setPlayheadMs(ms);

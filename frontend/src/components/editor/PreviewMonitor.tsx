@@ -13,7 +13,9 @@ interface Props {
   mode: "source" | "timeline" | null;
   aspect: number;
   fps: number;
-  seek: { sec: number; nonce: number; play?: boolean } | null;
+  seek: { sec: number; nonce: number; play?: boolean; pause?: boolean } | null;
+  /** Monitor is holding the final frame: pressing play restarts the program. */
+  atEnd?: boolean;
   playheadMs: number;
   onProgramSeek: (ms: number) => void;
   onPlayGap: () => void;
@@ -85,7 +87,7 @@ function useFit(aspect: number) {
   return { ref, size };
 }
 
-const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, look: lookProp, programMs, playheadMs, onProgramSeek, onPlayGap, onTime, onPlayingChange, boundarySec, onBoundary, preloadSrc, overlayKinds, gapPlaying }, handle) {
+const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, look: lookProp, programMs, playheadMs, onProgramSeek, onPlayGap, onTime, onPlayingChange, boundarySec, onBoundary, preloadSrc, overlayKinds, gapPlaying, atEnd }, handle) {
   const look = mode === "timeline" && lookProp ? lookProp : EMPTY_LOOK;
   const video = useRef<HTMLVideoElement>(null);
   const { ref, size } = useFit(aspect);
@@ -139,7 +141,7 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
 
   const toggle = () => {
     const v = video.current;
-    if (!v || !src) { if (timelineMode) onPlayGap(); return; }
+    if (!v || !src || (timelineMode && atEnd)) { if (timelineMode) onPlayGap(); return; }
     if (v.paused) v.play().catch(() => {}); else v.pause();
   };
   useImperativeHandle(handle, () => ({ toggle }));
@@ -147,7 +149,7 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
   useEffect(() => {
     const v = video.current;
     if (v && seek && Number.isFinite(seek.sec)) {
-      const apply = () => { v.currentTime = Math.max(0, seek.sec); if (seek.play) v.play().catch(() => {}); };
+      const apply = () => { if (seek.pause) v.pause(); v.currentTime = Math.max(0, seek.sec); if (seek.play) v.play().catch(() => {}); };
       if (v.readyState >= 1) apply(); else v.addEventListener("loadedmetadata", apply, { once: true });
     }
   }, [seek, src]);
