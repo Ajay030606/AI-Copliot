@@ -61,18 +61,20 @@ public class ExportController {
     }
 
     @GetMapping("/assets/fire")
-    public ResponseEntity<Resource> fireAsset() {
-        if (!Files.exists(ffmpeg.fireAsset())) throw ApiException.notFound("Fire asset");
-        return ResponseEntity.ok().contentType(MediaType.parseMediaType("video/mp4"))
-                .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
-                .body(new FileSystemResource(ffmpeg.fireAsset()));
+    public ResponseEntity<Resource> fireAsset(@RequestParam(required = false) String variant) {
+        return asset(ffmpeg.fireAsset(), variant, "Fire asset");
     }
 
     @GetMapping("/assets/smoke")
-    public ResponseEntity<Resource> smokeAsset() {
-        if (!Files.exists(ffmpeg.smokeAsset())) throw ApiException.notFound("Smoke asset");
+    public ResponseEntity<Resource> smokeAsset(@RequestParam(required = false) String variant) {
+        return asset(ffmpeg.smokeAsset(), variant, "Smoke asset");
+    }
+
+    private ResponseEntity<Resource> asset(Path full, String variant, String name) {
+        Path file = "preview".equals(variant) && Files.exists(ffmpeg.previewOf(full)) ? ffmpeg.previewOf(full) : full;
+        if (!Files.exists(file)) throw ApiException.notFound(name);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("video/mp4"))
-                .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
-                .body(new FileSystemResource(ffmpeg.smokeAsset()));
+                .header(HttpHeaders.CACHE_CONTROL, file.equals(full) && "preview".equals(variant) ? "no-cache" : "public, max-age=86400")
+                .body(new FileSystemResource(file));
     }
 }

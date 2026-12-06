@@ -1,8 +1,8 @@
 import { ChevronFirst, Pause, Play, StepBack, StepForward, Volume2, VolumeX } from "lucide-react";
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { Tip } from "@/components/common/Tip";
-import { FIRE_ASSET_URL, SMOKE_ASSET_URL } from "@/lib/api";
-import { EMPTY_LOOK, overlayBox, ProgramLook, textBox } from "@/components/editor/programLook";
+import { FIRE_PREVIEW_URL, SMOKE_PREVIEW_URL } from "@/lib/api";
+import { EMPTY_LOOK, overlayBox, OverlayLayer, ProgramLook, textBox } from "@/components/editor/programLook";
 import { timecode } from "@/lib/format";
 
 export interface PreviewHandle { toggle: () => void }
@@ -22,6 +22,50 @@ interface Props {
   programMs: number;
   onTime: (sec: number, playing: boolean) => void;
   onPlayingChange?: (playing: boolean) => void;
+  /** Source time (s) where the current program clip ends; reaching it advances to the next clip. */
+  boundarySec?: number | null;
+  onBoundary?: () => void;
+  /** Next clip's media, preloaded so the cut does not stall. */
+  preloadSrc?: string | null;
+  /** Overlay kinds present anywhere on the timeline: one looping element per kind stays mounted and is reused. */
+  overlayKinds?: string[];
+  gapPlaying?: boolean;
+}
+
+const OVERLAY_SRC: Record<string, string> = { fire: FIRE_PREVIEW_URL, smoke: SMOKE_PREVIEW_URL };
+
+/** Persistent, reused overlay players: no remount/reload when an overlay starts, paused (no decode) while inactive. */
+const OverlayPool = memo(function OverlayPool({ kinds, overlays }: { kinds: string[]; overlays: OverlayLayer[] }) {
+  return (
+    <>
+      {kinds.map((k) => <PooledOverlay key={k} kind={k} layer={overlays.find((o) => o.kind === k) ?? null} />)}
+    </>
+  );
+});
+
+function PooledOverlay({ kind, layer }: { kind: string; layer: OverlayLayer | null }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const active = layer != null;
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (active) { if (v.paused) v.play().catch(() => {}); } else if (!v.paused) v.pause();
+  }, [active]);
+  return (
+    <video
+      ref={ref}
+      data-testid={active ? `preview-${kind}-overlay` : undefined}
+      data-overlay-pool={kind}
+      src={OVERLAY_SRC[kind]}
+      loop
+      muted
+      playsInline
+      preload="auto"
+      className="pointer-events-none absolute object-cover mix-blend-screen"
+      style={{ ...(layer ? overlayBox(layer) : { inset: 0, width: "100%", height: "100%" }), opacity: layer?.opacity ?? 0,
+        visibility: active ? "visible" : "hidden", transition: "opacity 120ms linear", willChange: "opacity", transform: "translateZ(0)" }}
+    />
+  );
 }
 
 function useFit(aspect: number) {
@@ -41,7 +85,7 @@ function useFit(aspect: number) {
   return { ref, size };
 }
 
-const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, look: lookProp, programMs, playheadMs, onProgramSeek, onPlayGap, onTime, onPlayingChange }, handle) {
+const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, look: lookProp, programMs, playheadMs, onProgramSeek, onPlayGap, onTime, onPlayingChange, boundarySec, onBoundary, preloadSrc, overlayKinds, gapPlaying }, handle) {
   const look = mode === "timeline" && lookProp ? lookProp : EMPTY_LOOK;
   const video = useRef<HTMLVideoElement>(null);
   const { ref, size } = useFit(aspect);
@@ -54,6 +98,27 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
   const frameScale = size.w > 0 ? (size.w - 24) / 1920 : 0.3;
 
   useEffect(() => { onPlayingChange?.(playing); }, [playing, onPlayingChange]);
+
+  // Frame-accurate cut detection (timeupdate only fires ~4×/s, which overshoots or misses the end of a file).
+  const boundaryRef = useRef({ sec: boundarySec, cb: onBoundary, fired: false });
+  useEffect(() => { boundaryRef.current = { sec: boundarySec, cb: onBoundary, fired: false }; }, [boundarySec, src]);
+  boundaryRef.current.cb = onBoundary;
+  useEffect(() => {
+    if (!playing || !timelineMode) return;
+    let raf = 0;
+    const tick = () => {
+      const v = video.current;
+      const b = boundaryRef.current;
+      if (v && b.sec != null && !b.fired && v.currentTime >= b.sec - 0.03) { b.fired = true; b.cb?.(); }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, timelineMode, src]);
+  const onEnded = () => {
+    const b = boundaryRef.current;
+    if (timelineMode && !b.fired) { b.fired = true; b.cb?.(); }
+  };
   useEffect(() => {
     const v = video.current;
     if (!v) return;
@@ -98,10 +163,12 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-gs-line px-3">
         <span className="gs-label">{mode === "timeline" ? "Program" : "Source"}</span>
         <span data-testid="preview-title" className="truncate text-[12px] text-gs-muted">{title ?? "No media loaded"}</span>
-        {mode === "timeline" && <span className="ml-auto text-[10.5px] text-gs-faint">Live preview: top video clip + overlays · full mix in Export</span>}
+        {mode === "timeline" && (playing || gapPlaying
+          ? <span data-testid="preview-live-indicator" className="ml-auto flex items-center gap-1.5 rounded-[3px] border border-gs-sage/40 bg-gs-sage/10 px-1.5 py-[1px] text-[10px] font-medium uppercase tracking-wider text-gs-sage"><span className="gs-live-dot h-1.5 w-1.5 rounded-full bg-gs-sage" /> Playing</span>
+          : <span className="ml-auto text-[10.5px] text-gs-faint">Live preview: top video clip + overlays · full mix in Export</span>)}
       </div>
       <div ref={ref} className="relative flex min-h-0 flex-1 items-center justify-center bg-gs-bg p-3">
-        <div className="relative bg-black shadow-[0_0_0_1px_#30363D]" style={{ width: size.w - 24, height: size.h - 24 }}>
+        <div className={`relative overflow-hidden bg-black transition-shadow duration-300 ${playing || gapPlaying ? "shadow-[0_0_0_1px_#5f6b5c,0_8px_40px_-12px_rgba(183,199,176,0.35)]" : "shadow-[0_0_0_1px_#30363D]"}`} style={{ width: size.w - 24, height: size.h - 24 }}>
           {src ? (
             <video
               ref={video}
@@ -112,12 +179,13 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
               preload="auto"
               data-filter={filter || "none"}
               data-glitch={look.glitch > 0 ? "on" : "off"}
-              className={`h-full w-full object-contain ${look.glitch > 0 ? "gs-glitch" : ""}`}
+              className={`h-full w-full object-contain will-change-transform ${look.glitch > 0 ? "gs-glitch" : ""}`}
               style={{ filter: filter || undefined, opacity: look.opacity, ["--gs-glitch" as string]: look.glitch }}
               onPlay={() => { setPlaying(true); playIntent.current = true; }}
               onPause={(e) => { setPlaying(false); if (!e.currentTarget.ended) playIntent.current = false; }}
               onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
               onTimeUpdate={(e) => { setCurrent(e.currentTarget.currentTime); onTime(e.currentTarget.currentTime, playIntent.current); }}
+              onEnded={onEnded}
               onClick={toggle}
             />
           ) : hasLayers ? null : (
@@ -129,19 +197,9 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
           {look.glow > 0 && src && (
             <div data-testid="preview-glow-layer" className="pointer-events-none absolute inset-0 mix-blend-screen" style={{ opacity: 0.45 * look.glow, background: "radial-gradient(ellipse at center, rgba(255,244,214,0.55), rgba(255,244,214,0) 70%)" }} />
           )}
-          {look.overlays.map((o) => (
-            <video
-              key={o.id}
-              data-testid={o.kind === "fire" ? "preview-fire-overlay" : `preview-${o.kind}-overlay`}
-              src={o.kind === "smoke" ? SMOKE_ASSET_URL : FIRE_ASSET_URL}
-              autoPlay
-              loop
-              muted
-              playsInline
-              className="pointer-events-none absolute object-cover mix-blend-screen"
-              style={{ ...overlayBox(o), opacity: o.opacity }}
-            />
-          ))}
+          {look.glitch > 0 && src && <div data-testid="preview-glitch-scan" className="gs-glitch-scan pointer-events-none absolute inset-0" style={{ ["--gs-glitch" as string]: look.glitch }} />}
+          {timelineMode && overlayKinds && overlayKinds.length > 0 && <OverlayPool kinds={overlayKinds} overlays={look.overlays} />}
+          {preloadSrc && preloadSrc !== src && <video data-testid="preview-preload" src={preloadSrc} preload="auto" muted playsInline className="hidden" />}
           {look.texts.map((t) => (
             <div key={t.id} data-testid="preview-text-overlay" className="pointer-events-none absolute px-[4%] font-semibold leading-tight tracking-wide"
               style={{ ...textBox(t.position), color: t.color, opacity: t.opacity, fontSize: Math.max(8, t.fontSize * frameScale), textShadow: "0 2px 8px rgba(0,0,0,0.55)" }}>
@@ -176,8 +234,8 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
           <Tip label="Go to start"><button data-testid="preview-start-button" className="gs-icon-btn" disabled={!src && !timelineMode} onClick={() => { if (timelineMode) { video.current?.pause(); onProgramSeek(0); } else if (video.current) video.current.currentTime = 0; }}><ChevronFirst size={15} /></button></Tip>
           <Tip label="Previous frame"><button data-testid="preview-prev-frame-button" className="gs-icon-btn" disabled={!src && !timelineMode} onClick={() => step(-1)}><StepBack size={14} /></button></Tip>
           <Tip label="Play / pause (Space)">
-            <button data-testid="preview-play-button" className="gs-icon-btn mx-1 h-8 w-8 border border-gs-line bg-gs-raised" disabled={!src && !(timelineMode && programMs > 0)} onClick={toggle} data-playing={playing}>
-              {playing ? <Pause size={14} /> : <Play size={14} className="translate-x-[1px]" />}
+            <button data-testid="preview-play-button" className="gs-icon-btn mx-1 h-8 w-8 border border-gs-line bg-gs-raised" disabled={!src && !(timelineMode && programMs > 0)} onClick={toggle} data-playing={playing || !!gapPlaying}>
+              {playing || gapPlaying ? <Pause size={14} /> : <Play size={14} className="translate-x-[1px]" />}
             </button>
           </Tip>
           <Tip label="Next frame"><button data-testid="preview-next-frame-button" className="gs-icon-btn" disabled={!src && !timelineMode} onClick={() => step(1)}><StepForward size={14} /></button></Tip>

@@ -41,7 +41,7 @@ function engineLabel(engine: string | null) {
   return engine;
 }
 
-export default function AssistantPanel({ commands, selectedLabel, onSend, onDecide }: Props) {
+function AssistantPanel({ commands, selectedLabel, onSend, onDecide }: Props) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [deciding, setDeciding] = useState<string | null>(null);
@@ -181,3 +181,5 @@ export default function AssistantPanel({ commands, selectedLabel, onSend, onDeci
     </div>
   );
 }
+
+export default React.memo(AssistantPanel);

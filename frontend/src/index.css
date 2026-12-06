@@ -152,14 +152,41 @@ select.gs-input {
 }
 select.gs-input option { background: #22262b; color: #d6d9de; }
 
-/* Glitch effect (preview approximation): RGB jitter + displacement, strength from --gs-glitch (0..1). */
+/* Glitch effect (preview approximation). Compositor-only (transform), short bursts with calm gaps instead of
+   constant hard jumps; strength scales with --gs-glitch (0..1). */
 @keyframes gs-glitch-kf {
-  0%, 100% { transform: translate(0, 0); clip-path: inset(0 0 0 0); }
-  12% { transform: translate(calc(var(--gs-glitch, 0.6) * -16px), calc(var(--gs-glitch, 0.6) * 2px)); }
-  24% { transform: translate(calc(var(--gs-glitch, 0.6) * 14px), 0); clip-path: inset(18% 0 52% 0); }
-  36% { transform: translate(0, 0); clip-path: inset(0 0 0 0); }
-  58% { transform: translate(calc(var(--gs-glitch, 0.6) * 12px), calc(var(--gs-glitch, 0.6) * -3px)); }
-  70% { transform: translate(calc(var(--gs-glitch, 0.6) * -10px), 0); clip-path: inset(62% 0 8% 0); }
-  82% { transform: translate(0, 0); clip-path: inset(0 0 0 0); }
+  0%, 62%, 100% { transform: translate3d(0, 0, 0) skewX(0deg); }
+  66% { transform: translate3d(calc(var(--gs-glitch, 0.6) * -3px), 0, 0) skewX(calc(var(--gs-glitch, 0.6) * 0.6deg)); }
+  70% { transform: translate3d(calc(var(--gs-glitch, 0.6) * 2.5px), calc(var(--gs-glitch, 0.6) * 0.8px), 0) skewX(0deg); }
+  74% { transform: translate3d(calc(var(--gs-glitch, 0.6) * -1.5px), 0, 0) skewX(calc(var(--gs-glitch, 0.6) * -0.4deg)); }
+  78% { transform: translate3d(0, 0, 0); }
+  86% { transform: translate3d(calc(var(--gs-glitch, 0.6) * 2px), 0, 0); }
+  89% { transform: translate3d(0, 0, 0); }
 }
-.gs-glitch { animation: gs-glitch-kf 0.9s steps(1, end) infinite; }
+.gs-glitch { animation: gs-glitch-kf 1.8s ease-in-out infinite; }
+/* Scanline + colour-fringe layer that only flashes during the bursts (opacity animation = compositor-only). */
+@keyframes gs-glitch-scan-kf {
+  0%, 62%, 80%, 84%, 90%, 100% { opacity: 0; }
+  67%, 72%, 87% { opacity: calc(var(--gs-glitch, 0.6) * 0.55); }
+}
+.gs-glitch-scan {
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 3px),
+    linear-gradient(90deg, rgba(255, 40, 90, 0.16), transparent 30%, transparent 70%, rgba(40, 200, 255, 0.16));
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation: gs-glitch-scan-kf 1.8s ease-in-out infinite;
+  will-change: opacity;
+}
+@media (prefers-reduced-motion: reduce) { .gs-glitch, .gs-glitch-scan { animation: none; } }
+
+/* Export progress: sage bar with a soft moving sheen. */
+@keyframes gs-shimmer { from { background-position: -120px 0; } to { background-position: 240px 0; } }
+.gs-progress-shimmer {
+  background: linear-gradient(90deg, #8fa889 0%, #B7C7B0 45%, #e3ebdf 50%, #B7C7B0 55%, #8fa889 100%);
+  background-size: 240px 100%;
+  animation: gs-shimmer 1.4s linear infinite;
+}
+/* Live program indicator */
+@keyframes gs-live-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
+.gs-live-dot { animation: gs-live-pulse 1.2s ease-in-out infinite; }

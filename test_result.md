@@ -139,3 +139,9 @@ test_plan:
 agent_communication:
     - agent: "main"
       message: "Credentials in /app/memory/test_credentials.md (demo@copilot.dev / Demo!2345). Demo project 'Copilot demo' has sample.mp4 + sample2.mp4 on V1 and music.mp3 in the library."
+
+# Step 4 + 5 (visual effects optimisation + FFmpeg export) — main agent notes
+- Preview: cut detection by requestAnimationFrame + onEnded (playback now continues across clip ends / file ends / same-source splits), next clip preloaded, stream URLs resolved synchronously, gaps play through as black. Fire/smoke use a persistent pooled <video> per kind (480p preview variant via /api/assets/{fire|smoke}?variant=preview). Glitch is compositor-only (transform + opacity scanlines) with bursts. Memoized ClipBlock/AssistantPanel/MediaPanel.
+- Export: RenderPlan renders trims/splits/order/gaps, speed (+atempo), clip volume, mute, fades, dissolve(dip), glitch (clip/V3/transition), B&W, blur, colour, fire+smoke (opacity/position), music fades. Not rendered: text, glow, reverse.
+- tests/export_render_test.py: A/V sync PASS (max offset 15 ms) on trimmed+split+reordered+2x timeline; effects render frames verified.
+- Export dialog: inline Preview player + Download, coverage note, shimmer progress.

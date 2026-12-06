@@ -1,5 +1,5 @@
 import { Eye, EyeOff, Lock, LockOpen, Magnet, MousePointer2, Scissors, Trash2, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
-import React, { useMemo, useRef, useState } from "react";
+import React, { memo, useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Tip } from "@/components/common/Tip";
 import { MEDIA_DRAG_TYPE } from "@/components/editor/MediaPanel";
@@ -64,6 +64,14 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
     if (d.sourceInMs !== c.sourceInMs) patch.sourceInMs = d.sourceInMs;
     return Object.keys(patch).length ? onUpdateClip(c.id, patch) : Promise.resolve();
   };
+
+  // Stable callbacks so memoized ClipBlocks don't re-render on every playhead tick.
+  const live = useRef({ snapFor, commit, canDrop, onSelectClip });
+  live.current = { snapFor, commit, canDrop, onSelectClip };
+  const getSnap = useCallback((id: string) => live.current.snapFor(id), []);
+  const commitStable = useCallback((c: Clip, d: Draft) => live.current.commit(c, d), []);
+  const canDropStable = useCallback((c: Clip, tid: string) => live.current.canDrop(c, tid), []);
+  const selectStable = useCallback((c: Clip | null) => live.current.onSelectClip(c), []);
 
   const msFromEvent = (e: React.MouseEvent | React.DragEvent, el: HTMLElement) =>
     Math.max(0, ((e.clientX - el.getBoundingClientRect().left) / pxPerSec) * 1000);
@@ -134,10 +142,10 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
                     pxPerSec={pxPerSec}
                     selected={c.id === selectedClipId}
                     sourceMs={c.videoId ? mediaById.get(c.videoId)?.durationMs ?? null : null}
-                    snapPoints={snapFor(c.id)}
-                    onSelect={onSelectClip}
-                    onCommit={commit}
-                    canDrop={canDrop}
+                    getSnap={getSnap}
+                    onSelect={selectStable}
+                    onCommit={commitStable}
+                    canDrop={canDropStable}
                     onGhost={setGhost}
                   />
                 ))}
@@ -146,7 +154,7 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
           ))}
 
           <div className="pointer-events-none absolute bottom-0 top-0 z-10" style={{ left: HEADER_W + (playheadMs / 1000) * pxPerSec }}>
-            <div data-testid="timeline-playhead" className="absolute bottom-0 top-0 w-px bg-gs-sage" />
+            <div data-testid="timeline-playhead" className="absolute bottom-0 top-0 w-px bg-gs-sage shadow-[0_0_6px_1px_rgba(183,199,176,0.55)]" />
             <div className="absolute -left-[5px] top-[18px] h-0 w-0 border-x-[5px] border-t-[7px] border-x-transparent border-t-gs-sage" />
           </div>
         </div>
@@ -182,7 +190,7 @@ interface ClipBlockProps {
   pxPerSec: number;
   selected: boolean;
   sourceMs: number | null;
-  snapPoints: number[];
+  getSnap: (clipId: string) => number[];
   onSelect: (c: Clip) => void;
   onCommit: (c: Clip, d: Draft) => Promise<void>;
   canDrop: (c: Clip, trackId: string) => boolean;
@@ -191,7 +199,7 @@ interface ClipBlockProps {
 
 const MIN_MS = 100;
 
-function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSelect, onCommit, canDrop, onGhost }: ClipBlockProps) {
+const ClipBlock = memo(function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, getSnap, onSelect, onCommit, canDrop, onGhost }: ClipBlockProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const isAudio = track.type === "AUDIO";
   const isEffect = clip.effectType != null;
@@ -201,7 +209,7 @@ function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSe
     const tol = (8 / pxPerSec) * 1000;
     let best = ms;
     let dist = tol;
-    for (const p of snapPoints) if (Math.abs(p - ms) < dist) { dist = Math.abs(p - ms); best = p; }
+    for (const p of getSnap(clip.id)) if (Math.abs(p - ms) < dist) { dist = Math.abs(p - ms); best = p; }
     return best;
   };
 
@@ -273,8 +281,8 @@ function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSe
     >
       {isAudio && <div className="absolute inset-x-0 bottom-0 top-3 opacity-40 [background:repeating-linear-gradient(90deg,#5e9a94_0_1px,transparent_1px_3px)] [mask-image:linear-gradient(to_bottom,transparent,black_30%,black_70%,transparent)]" />}
       {isEffect && !isText && <div className={`absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t ${isSmoke ? "from-[#8a929b]/30" : isAdjust ? "from-[#8fae98]/30" : "from-[#c98a4b]/35"} to-transparent`} />}
-      {(hasFade("transition.fade_in") || hasFade("transition.dissolve") || hasFade("transition.glitch")) && <div data-testid={`clip-transition-in-${clip.id}`} className="pointer-events-none absolute bottom-0 left-0 top-0 w-3 bg-gradient-to-r from-black/60 to-transparent" />}
-      {hasFade("transition.fade_out") && <div data-testid={`clip-transition-out-${clip.id}`} className="pointer-events-none absolute bottom-0 right-0 top-0 w-3 bg-gradient-to-l from-black/60 to-transparent" />}
+      {(hasFade("transition.fade_in") || hasFade("transition.dissolve") || hasFade("transition.glitch")) && <div data-testid={`clip-transition-in-${clip.id}`} className="pointer-events-none absolute bottom-0 left-0 top-0 w-4 bg-gradient-to-r from-[#B7C7B0]/45 to-transparent" />}
+      {hasFade("transition.fade_out") && <div data-testid={`clip-transition-out-${clip.id}`} className="pointer-events-none absolute bottom-0 right-0 top-0 w-4 bg-gradient-to-l from-[#B7C7B0]/45 to-transparent" />}
       <div className="pointer-events-none relative truncate px-2 pt-[3px] text-[10.5px] font-medium">
         {isText ? `T · ${clip.videoName ?? "Text"}` : clip.videoName ?? "Clip"}{isEffect && !isText && clip.opacity != null && clip.effectType?.startsWith("overlay.") ? ` · ${Math.round(clip.opacity * 100)}%` : ""}
         <span className="ml-1.5 font-mono text-[9.5px] opacity-70">{(view.durationMs / 1000).toFixed(1)}s</span>
@@ -292,4 +300,4 @@ function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSe
       )}
     </div>
   );
-}
+});

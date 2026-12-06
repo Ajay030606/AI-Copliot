@@ -1,5 +1,7 @@
 package com.copilot.video.render;
 
+import com.copilot.video.timeline.EffectNames;
+
 import com.copilot.video.common.ApiException;
 import com.copilot.video.config.AppProperties;
 import com.copilot.video.media.StorageService;
@@ -65,8 +67,12 @@ public class ExportService {
         if (jobs.existsByProject_IdAndStatusIn(projectId, List.of(ExportJob.Status.QUEUED, ExportJob.Status.RUNNING))) {
             throw new ApiException(HttpStatus.CONFLICT, "An export is already running for this project");
         }
-        if (tl.tracks().stream().flatMap(t -> t.clips().stream()).anyMatch(c -> c.effectType() != null) && !Files.exists(ffmpeg.fireAsset())) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The fire overlay asset is still being generated; try again shortly");
+        Map<String, Path> assets = Map.of(EffectNames.FIRE, ffmpeg.fireAsset(), EffectNames.SMOKE, ffmpeg.smokeAsset());
+        for (Map.Entry<String, Path> a : assets.entrySet()) {
+            boolean used = tl.tracks().stream().flatMap(t -> t.clips().stream()).anyMatch(c -> a.getKey().equals(c.effectType()));
+            if (used && !Files.exists(a.getValue())) {
+                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The " + EffectNames.label(a.getKey()).toLowerCase() + " asset is still being generated; try again shortly");
+            }
         }
         Map<UUID, RenderPlan.Source> sources = new HashMap<>();
         for (Video v : videos.findByProject_IdOrderByCreatedAtDesc(projectId)) {
@@ -85,7 +91,7 @@ public class ExportService {
         }
         Path out = Path.of(props.render().exportsDir(), job.getOutputKey());
         List<String> cmd = RenderPlan.build(ffmpeg.ffmpeg(), tl, p.getWidth(), p.getHeight(), p.getFrameRate(),
-                sources::get, ffmpeg.fireAsset(), out);
+                sources::get, assets, out);
         UUID jobId = job.getId();
         Runnable task = () -> run(jobId, userId, cmd, out, tl.durationMs());
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(

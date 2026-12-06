@@ -38,8 +38,13 @@ public class FfmpegService {
         if (version != null && !Files.exists(fireAsset())) {
             Thread.ofVirtual().start(this::generateFire);
         }
-        if (version != null && !Files.exists(smokeAsset())) {
-            Thread.ofVirtual().start(this::generateSmoke);
+        if (version != null) {
+            Thread.ofVirtual().start(() -> {
+                if (!Files.exists(smokeAsset())) generateSmoke();
+                for (int i = 0; i < 120 && !Files.exists(fireAsset()); i++) sleep();
+                previewVariant(fireAsset());
+                previewVariant(smokeAsset());
+            });
         }
     }
 
@@ -53,6 +58,29 @@ public class FfmpegService {
 
     public Path fireAsset() {
         return Path.of(props.render().assetsDir(), "fire.mp4");
+    }
+
+    /** 480p, lighter-bitrate copy of an overlay loop for the browser preview (export keeps the full asset). */
+    public Path previewOf(Path asset) {
+        return asset.resolveSibling(asset.getFileName().toString().replace(".mp4", "_preview.mp4"));
+    }
+
+    private void previewVariant(Path asset) {
+        Path out = previewOf(asset);
+        if (!Files.exists(asset) || Files.exists(out)) return;
+        Path tmp = out.resolveSibling("tmp_" + out.getFileName());
+        run(List.of(ffmpeg(), "-y", "-loglevel", "error", "-i", asset.toString(), "-vf", "scale=854:480:flags=bicubic,fps=24",
+                "-c:v", "libx264", "-crf", "30", "-preset", "veryfast", "-g", "48", "-an", "-movflags", "+faststart", tmp.toString()), 300);
+        try {
+            Files.move(tmp, out);
+            log.info("Generated preview variant {}", out.getFileName());
+        } catch (Exception e) {
+            log.warn("Preview variant failed for {}", asset.getFileName());
+        }
+    }
+
+    private static void sleep() {
+        try { Thread.sleep(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 
     public Path smokeAsset() {

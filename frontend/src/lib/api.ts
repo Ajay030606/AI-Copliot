@@ -9,6 +9,9 @@ const TOKEN_KEY = "avc_token";
 
 export const FIRE_ASSET_URL = `${BACKEND_URL}/api/assets/fire`;
 export const SMOKE_ASSET_URL = `${BACKEND_URL}/api/assets/smoke`;
+/** Lightweight 480p loops for the browser preview (export uses the full-size assets). */
+export const FIRE_PREVIEW_URL = `${FIRE_ASSET_URL}?variant=preview`;
+export const SMOKE_PREVIEW_URL = `${SMOKE_ASSET_URL}?variant=preview`;
 export const eventsSocketUrl = (token: string) =>
   `${BACKEND_URL.replace(/^http/, "ws")}/api/ws/events?token=${encodeURIComponent(token)}`;
 
