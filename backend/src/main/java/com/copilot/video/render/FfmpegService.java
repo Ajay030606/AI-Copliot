@@ -50,6 +50,8 @@ public class FfmpegService {
                 if (!Files.exists(smokeAsset())) generateSmoke();
                 for (int i = 0; i < 120 && !Files.exists(fireAsset()); i++) sleep();
                 previewVariant(fireAsset());
+                alphaPreview(fireAsset());
+                webpPreview(fireAsset());
                 previewVariant(smokeAsset());
             });
         }
@@ -72,6 +74,19 @@ public class FfmpegService {
         return asset.resolveSibling(asset.getFileName().toString().replace(".mp4", "_preview.mp4"));
     }
 
+    public Path fireAlphaPreview() {
+        return fireAsset().resolveSibling("fire_preview_alpha.webm");
+    }
+
+    public Path fireWebpPreview() {
+        return fireAsset().resolveSibling("fire_preview.webp");
+    }
+
+    public synchronized Path ensureFireAlphaPreview() {
+        alphaPreview(fireAsset());
+        return fireAlphaPreview();
+    }
+
     private void previewVariant(Path asset) {
         Path out = previewOf(asset);
         if (!Files.exists(asset) || Files.exists(out)) return;
@@ -83,6 +98,39 @@ public class FfmpegService {
             log.info("Generated preview variant {}", out.getFileName());
         } catch (Exception e) {
             log.warn("Preview variant failed for {}", asset.getFileName());
+        }
+    }
+
+    /** Browser fire loop with keyed transparency, avoiding an expensive full-frame CSS screen blend. */
+    private void alphaPreview(Path asset) {
+        Path out = fireAlphaPreview();
+        if (!Files.exists(asset) || Files.exists(out)) return;
+        Path tmp = out.resolveSibling("tmp_" + out.getFileName());
+        run(List.of(ffmpeg(), "-y", "-loglevel", "error", "-i", asset.toString(),
+                "-vf", "scale=854:480:flags=bicubic,fps=30,format=rgba,colorkey=black:0.08:0.12,format=yuva420p",
+                "-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "34", "-deadline", "good", "-cpu-used", "5",
+                "-row-mt", "1", "-auto-alt-ref", "0", "-an", "-metadata:s:v:0", "alpha_mode=1", tmp.toString()), 300);
+        try {
+            Files.move(tmp, out);
+            log.info("Generated alpha fire preview {}", out.getFileName());
+        } catch (Exception e) {
+            log.warn("Alpha fire preview failed");
+        }
+    }
+
+    /** Same generated fire frames in an animated image, avoiding a second browser video decoder. */
+    private void webpPreview(Path asset) {
+        Path out = fireWebpPreview();
+        if (!Files.exists(asset) || Files.exists(out)) return;
+        Path tmp = out.resolveSibling("tmp_" + out.getFileName());
+        run(List.of(ffmpeg(), "-y", "-loglevel", "error", "-i", asset.toString(),
+                "-vf", "scale=426:240:flags=bicubic,fps=30", "-loop", "0", "-c:v", "libwebp_anim",
+                "-q:v", "72", "-compression_level", "4", "-an", tmp.toString()), 300);
+        try {
+            Files.move(tmp, out);
+            log.info("Generated animated fire preview {}", out.getFileName());
+        } catch (Exception e) {
+            log.warn("Animated fire preview failed");
         }
     }
 

@@ -67,6 +67,12 @@ function PooledOverlay({ kind, layer }: { kind: string; layer: OverlayLayer | nu
     }, 240);
     return () => window.clearTimeout(timer);
   }, [active]);
+  const style = { ...(shown ? overlayBox(shown) : { inset: 0, width: "100%", height: "100%" }), opacity: active ? layer?.opacity ?? 0 : 0,
+    visibility: shown ? "visible" as const : "hidden" as const, transition: "opacity 220ms ease-in-out", willChange: "opacity", transform: "translateZ(0)" };
+  if (kind === "fire") {
+    return <img data-testid={active ? "preview-fire-overlay" : undefined} data-overlay-pool="fire" src={OVERLAY_SRC.fire} alt="" draggable={false}
+      className="pointer-events-none absolute object-cover mix-blend-screen" style={style} />;
+  }
   return (
     <video
       ref={ref}
@@ -78,8 +84,7 @@ function PooledOverlay({ kind, layer }: { kind: string; layer: OverlayLayer | nu
       playsInline
       preload="auto"
       className="pointer-events-none absolute object-cover mix-blend-screen"
-      style={{ ...(shown ? overlayBox(shown) : { inset: 0, width: "100%", height: "100%" }), opacity: active ? layer?.opacity ?? 0 : 0,
-        visibility: shown ? "visible" : "hidden", transition: "opacity 220ms ease-in-out", willChange: "opacity", transform: "translateZ(0)" }}
+      style={style}
     />
   );
 }

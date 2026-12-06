@@ -11,7 +11,7 @@ export const FIRE_ASSET_URL = `${BACKEND_URL}/api/assets/fire`;
 export const SMOKE_ASSET_URL = `${BACKEND_URL}/api/assets/smoke`;
 export const TITLE_FONT_URL = `${BACKEND_URL}/api/assets/title-font`;
 /** Lightweight 480p loops for the browser preview (export uses the full-size assets). */
-export const FIRE_PREVIEW_URL = `${FIRE_ASSET_URL}?variant=preview`;
+export const FIRE_PREVIEW_URL = `${FIRE_ASSET_URL}?variant=webp`;
 export const SMOKE_PREVIEW_URL = `${SMOKE_ASSET_URL}?variant=preview`;
 export const eventsSocketUrl = (token: string) =>
   `${BACKEND_URL.replace(/^http/, "ws")}/api/ws/events?token=${encodeURIComponent(token)}`;
