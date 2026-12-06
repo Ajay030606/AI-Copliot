@@ -1,7 +1,7 @@
 import axios, { AxiosError } from "axios";
 import type {
-  AiModel, AuthResponse, Clip, EditOperation, EditResult, ClipPatch, EditingCommand, ExportJob, HistoryStatus, EffectDefinition, Health, Media, Project, ProjectInput,
-  ProjectVersion, Timeline, Track, Transcript, User,
+  AiModel, AuthResponse, Clip, ContentPlatform, ContentTone, EditOperation, EditResult, ClipPatch, EditingCommand, ExportJob, GeneratedContent, HistoryStatus, EffectDefinition, Health, Media, Project, ProjectInput,
+  ProjectVersion, Timeline, Track, Transcript, User, VoiceCommandTranscript,
 } from "@/lib/types";
 
 export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL as string;
@@ -13,8 +13,6 @@ export const TITLE_FONT_URL = `${BACKEND_URL}/api/assets/title-font`;
 /** Lightweight 480p loops for the browser preview (export uses the full-size assets). */
 export const FIRE_PREVIEW_URL = `${FIRE_ASSET_URL}?variant=webp`;
 export const SMOKE_PREVIEW_URL = `${SMOKE_ASSET_URL}?variant=preview`;
-export const eventsSocketUrl = (token: string) =>
-  `${BACKEND_URL.replace(/^http/, "ws")}/api/ws/events?token=${encodeURIComponent(token)}`;
 
 export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),
@@ -93,6 +91,13 @@ export const api = {
     d<Track>(http.patch(`/projects/${pid}/timeline/tracks/${tid}`, body)),
 
   listCommands: (pid: string) => d<EditingCommand[]>(http.get(`/projects/${pid}/commands`)),
+  generateContent: (pid: string, body: { platform: ContentPlatform; tone: ContentTone; topic: string }) =>
+    d<GeneratedContent>(http.post(`/projects/${pid}/content/generate`, body)),
+  transcribeVoiceCommand: (pid: string, audio: Blob, filename: string) => {
+    const form = new FormData();
+    form.append("audio", audio, filename);
+    return d<VoiceCommandTranscript>(http.post(`/projects/${pid}/voice-commands/transcribe`, form));
+  },
   sendCommand: (pid: string, body: { text: string; selectedClipId?: string | null; model?: string | null }) =>
     d<EditingCommand>(http.post(`/projects/${pid}/commands`, body)),
   approveCommand: (pid: string, cid: string) => d<EditingCommand>(http.post(`/projects/${pid}/commands/${cid}/approve`)),

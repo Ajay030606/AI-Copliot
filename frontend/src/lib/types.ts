@@ -91,6 +91,26 @@ export interface EditResult {
 
 export interface AiModel { id: string; label: string; note: string }
 
+export type ContentPlatform = "instagram" | "youtube";
+export type ContentTone = "professional" | "funny" | "motivational" | "casual";
+export interface GeneratedContent {
+  platform: ContentPlatform;
+  tone: ContentTone;
+  captions: string[];
+  titles: string[];
+  description: string;
+  hashtags: string[];
+  model: string;
+}
+
+export interface VoiceCommandTranscript {
+  text: string;
+  detectedLanguage: string | null;
+  detectedLanguageName: string | null;
+  supportedLanguage: boolean;
+  model: string;
+}
+
 export interface Track {
   id: string;
   name: string;

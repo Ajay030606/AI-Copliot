@@ -23,6 +23,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class GroqWhisperClient {
     public static final String MODEL = "whisper-large-v3";
+    public static final String VOICE_MODEL = "whisper-large-v3-turbo";
     private static final String ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions";
 
     private final AppProperties props;
@@ -35,20 +36,30 @@ public class GroqWhisperClient {
 
     /** language: ISO-639-1 code, or null for automatic detection. */
     public JsonNode transcribe(Path audio, String language) throws IOException, InterruptedException {
+        return transcribe(Files.readAllBytes(audio), "audio.ogg", "audio/ogg", MODEL, language, true);
+    }
+
+    /** Short microphone command transcription; language is intentionally omitted for automatic detection. */
+    public JsonNode transcribeVoice(byte[] audio, String filename, String contentType) throws IOException, InterruptedException {
+        return transcribe(audio, filename, contentType, VOICE_MODEL, null, false);
+    }
+
+    private JsonNode transcribe(byte[] audio, String filename, String contentType, String model, String language,
+                                boolean includeSegments) throws IOException, InterruptedException {
         String boundary = "----copilot" + UUID.randomUUID();
         ByteArrayOutputStream body = new ByteArrayOutputStream();
-        field(body, boundary, "model", MODEL);
+        field(body, boundary, "model", model);
         field(body, boundary, "response_format", "verbose_json");
-        field(body, boundary, "timestamp_granularities[]", "segment");
+        if (includeSegments) field(body, boundary, "timestamp_granularities[]", "segment");
         field(body, boundary, "temperature", "0");
         if (language != null) field(body, boundary, "language", language);
-        body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.ogg\"\r\n"
-                + "Content-Type: audio/ogg\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-        body.write(Files.readAllBytes(audio));
+        body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"\r\n"
+                + "Content-Type: " + contentType + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(audio);
         body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
 
         HttpRequest req = HttpRequest.newBuilder(URI.create(ENDPOINT))
-                .timeout(Duration.ofMinutes(5))
+                .timeout(Duration.ofMinutes(includeSegments ? 5 : 1))
                 .header("Authorization", "Bearer " + props.stt().apiKey())
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
