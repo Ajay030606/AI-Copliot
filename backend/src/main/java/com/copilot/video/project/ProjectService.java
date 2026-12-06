@@ -60,8 +60,7 @@ public class ProjectService {
     public void delete(UUID projectId, UUID userId) {
         Project p = getOwned(projectId, userId);
         List<String> keys = videos.findByProject_IdOrderByCreatedAtDesc(p.getId()).stream().map(v -> v.getStorageKey()).toList();
-        projects.delete(p);
-        projects.flush();
+        projects.deleteDirect(p.getId());
         keys.forEach(storage::delete);
     }
 

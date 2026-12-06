@@ -162,14 +162,14 @@ export default function Editor() {
             <Handle dir="h" />
             <Panel defaultSize={26} minSize={18}>
               <PanelGroup direction="vertical">
-                <Panel defaultSize={44} minSize={20} className="flex flex-col bg-gs-panel">
+                <Panel defaultSize={52} minSize={20} className="flex flex-col bg-gs-panel">
                   <PanelHeader tabs={[{ id: "inspector", label: "Inspector" }]} active="inspector" onChange={() => {}} />
                   <div className="min-h-0 flex-1">
                     <Inspector project={project} clip={selectedClip} track={clipTrack} media={selectedMedia} durationMs={timeline.durationMs} onDeleteClip={data.deleteClip} />
                   </div>
                 </Panel>
                 <Handle dir="v" />
-                <Panel defaultSize={56} minSize={25} className="flex flex-col bg-gs-panel">
+                <Panel defaultSize={48} minSize={25} className="flex flex-col bg-gs-panel">
                   <PanelHeader tabs={[{ id: "copilot", label: "AI Copilot" }]} active="copilot" onChange={() => {}} />
                   <div className="min-h-0 flex-1">
                     <AssistantPanel commands={commands} onSend={data.sendCommand} />

@@ -1,0 +1,22 @@
+# PRD — AI Video Editing Copilot
+
+## Original problem statement (summary)
+Foundation of a professional AI-powered desktop video editing web app. Tech mandated: React + TypeScript frontend, Java Spring Boot backend, PostgreSQL, REST (WebSocket where required). No Python app code. Graphite Studio design system (charcoal palette, sage accent, muted teal clips, 4–8px radii, dense pro layout). Milestone 1: dashboard, pro editor interface (sidebar, media library, preview, multi-track timeline, AI assistant panel, effects placeholder, inspector placeholder, toolbar Save/Undo/Redo/Export), Spring Boot backend with project controller/service/repository, PostgreSQL config, health endpoint, env config, error handling, DB model for users/projects/videos/tracks/clips/commands/effects/versions. No fake AI or rendering.
+
+User choices: sign-in now (email + password), real video upload & preview.
+
+## Architecture
+- backend/: Spring Boot 3.5.3, Java 21, Spring Security (BCrypt + JWT, stateless), JPA/Hibernate, Flyway V1 schema, PostgreSQL 16.9; local-disk StorageService; signed short-lived stream tokens; HTTP Range streaming.
+- frontend/: React 19 + TypeScript (CRA/craco), Tailwind, react-resizable-panels, Radix primitives, sonner; IBM Plex Sans/Mono.
+- Preview env: supervisor runs backend/server.py boot hook → scripts/start-backend.sh (PostgreSQL + jar) using Tomcat inherited socket on :8001. Tools in /root/tools (JDK, Maven, PostgreSQL), data in /root/app-data.
+
+## Implemented (2026-12-06)
+- Auth: register/login/me, lockout after 5 failures.
+- Dashboard: project list, filter, new project dialog (presets, fps), delete, live system status panel.
+- Editor: toolbar (Save → version snapshot; Undo/Redo/Export disabled + labelled), media library (upload w/ progress, thumbnails, delete, drag), effects catalog (planned), preview monitor (play/pause, frame step, timecode, source/program modes), multi-track timeline (ruler, zoom, playhead seek, clips, DnD, mute/lock, Delete key), inspector (sequence/source/clip details, planned transform), AI copilot panel (commands stored as RECEIVED, engine "Not connected").
+- Testing: iteration_1 — backend 10/10, frontend all flows pass. Fixed afterwards: media delete on locked track → 409; project delete with media → was 500, now 204.
+
+## Backlog
+- P0: Undo/Redo (command history), clip move/trim on timeline, FFmpeg probe for server-side metadata + thumbnails.
+- P1: FFmpeg render/export pipeline with job status over WebSocket; AI command parsing → timeline operations; effects engine (overlay/transition/color/text).
+- P2: version restore/compare, object storage backend, account settings, collaboration.

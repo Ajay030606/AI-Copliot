@@ -1,1 +1,103 @@
-# Here are your Instructions
+# AI Video Editing Copilot — Foundation (Milestone 1)
+
+React + TypeScript frontend · Java 21 / Spring Boot 3.5.3 backend · PostgreSQL 16 · REST.
+
+## Folder structure
+
+```
+/app
+├── backend/                         Java Spring Boot module (Maven)
+│   ├── pom.xml                      Spring Boot 3.5.3, Java 21, JPA, Security, Flyway, PostgreSQL, JJWT
+│   ├── .env.example                 required environment variables
+│   └── src/main/
+│       ├── java/com/copilot/video/
+│       │   ├── VideoCopilotApplication.java
+│       │   ├── config/              AppProperties, SecurityConfig (JWT, CORS), InheritedSocketConfig
+│       │   ├── security/            JwtService, JwtAuthFilter, LoginAttemptService, AuthUser
+│       │   ├── common/              BaseEntity (UUID + timestamps), ApiException, GlobalExceptionHandler
+│       │   ├── auth/                register / login / me
+│       │   ├── user/                User entity + repository
+│       │   ├── project/             Project controller / service / repository / DTOs
+│       │   ├── media/               Video entity, upload, streaming (HTTP Range), StorageService (local disk)
+│       │   ├── timeline/            TimelineTrack, TimelineClip, TimelineService + controller
+│       │   ├── command/             EditingCommand (stored only; no AI processing yet)
+│       │   ├── effect/              Effect entity, planned effects catalog
+│       │   ├── version/             ProjectVersion snapshots (Save)
+│       │   └── health/              GET /api/health
+│       └── resources/
+│           ├── application.yml      every value comes from environment variables
+│           └── db/migration/V1__initial_schema.sql   Flyway schema (8 tables, FKs, indexes)
+├── frontend/                        React 19 + TypeScript (CRA/craco, Tailwind)
+│   └── src/
+│       ├── App.tsx, index.tsx
+│       ├── lib/                     api.ts (REST client), auth.tsx, types.ts, format.ts, useHealth.ts
+│       ├── pages/                   AuthPage, Dashboard, Editor
+│       └── components/
+│           ├── layout/AppShell.tsx  application sidebar
+│           ├── dashboard/           NewProjectDialog, SystemStatus
+│           ├── editor/              EditorToolbar, MediaPanel, EffectsPanel, PreviewMonitor,
+│           │                        Timeline, Inspector, AssistantPanel, useEditorData
+│           └── common/              Modal, Tip, BrandMark
+├── scripts/                         start-postgres.sh, start-backend.sh (hosted preview launchers)
+└── tests/                           api/test_copilot_api.py (black-box API tests), fixtures/
+```
+
+## REST API (all under `/api`, JSON, Bearer JWT except where noted)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | /health | public · DB status, PostgreSQL version, migrations, storage |
+| POST | /auth/register | public · email, password (≥8), displayName |
+| POST | /auth/login | public · 5 failures → 15 min lockout (429) |
+| GET | /auth/me | current user |
+| GET / POST | /projects | list / create (creates T1, V2, V1, A1, A2 tracks) |
+| GET / PUT / DELETE | /projects/{id} | owner only (others get 404) |
+| GET / POST | /projects/{id}/media | list / multipart upload (video/*, audio/*) |
+| DELETE | /projects/{id}/media/{mediaId} | 409 if used on a locked track |
+| GET | /projects/{id}/media/{mediaId}/stream-url | short-lived signed stream URL |
+| GET | /media/{mediaId}/stream?st=… | public w/ signed token · supports HTTP Range |
+| GET | /projects/{id}/timeline | tracks + clips |
+| POST | /projects/{id}/timeline/clips | trackId, videoId, startMs? (appends if omitted) |
+| DELETE | /projects/{id}/timeline/clips/{clipId} | 409 on locked track |
+| PATCH | /projects/{id}/timeline/tracks/{trackId} | muted, locked |
+| GET / POST | /projects/{id}/commands | stores command, status RECEIVED (not processed) |
+| GET | /projects/{id}/effects | applied effects (none can be created yet) |
+| GET | /effects/catalog | planned effects (all `available: false`) |
+| GET / POST | /projects/{id}/versions | Save = new version snapshot (JSONB) |
+
+Errors use one shape: `{timestamp, status, error, message, path}`.
+
+## Functional vs placeholder
+
+Functional: email/password auth, dashboard, project CRUD, media upload + thumbnail + playback, timeline display/zoom/playhead/seek, add clip (button or drag & drop), delete clip, mute/lock tracks, Save versions, AI command history (stored), health/status.
+
+Placeholder (honestly labelled in UI): Undo/Redo, Export/render (no FFmpeg yet), effects (catalog only), Transform/effect properties in Inspector, razor/snap tools, AI interpretation of commands, multi-clip compositing in the preview. WebSocket is not used yet (no real-time feature needs it in this milestone).
+
+## Run locally
+
+Prerequisites: JDK 21, Maven 3.9+, PostgreSQL 14+, Node 20+, Yarn 1.x.
+
+```bash
+# 1. Database
+createuser -P copilot            # choose a password
+createdb -O copilot video_copilot
+
+# 2. Backend (port 8001) — Flyway creates the schema on first start
+cd backend
+cp .env.example .env             # set DB_PASSWORD, JWT_SECRET, CORS_ORIGINS=http://localhost:3000
+set -a; source .env; set +a
+mvn spring-boot:run              # or: mvn package && java -jar target/video-copilot-backend.jar
+curl http://localhost:8001/api/health
+
+# 3. Frontend (port 3000)
+cd ../frontend
+echo "REACT_APP_BACKEND_URL=http://localhost:8001" > .env.local
+yarn install && yarn start
+```
+
+## Hosted preview environment notes
+
+The hosted preview's process manager is fixed to start `backend/server.py` on port 8001. That file is only a
+boot hook: it hands the already-bound port to `scripts/start-backend.sh`, which starts PostgreSQL (bundled
+binaries in `/root/tools`), builds the jar if sources changed, and runs Spring Boot. No application logic is in Python.
+After editing Java code in preview: `sudo supervisorctl restart backend` (rebuild is automatic, ~20 s).

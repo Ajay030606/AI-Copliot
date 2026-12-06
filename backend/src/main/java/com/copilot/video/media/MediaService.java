@@ -4,7 +4,9 @@ import com.copilot.video.common.ApiException;
 import com.copilot.video.project.Project;
 import com.copilot.video.project.ProjectService;
 import com.copilot.video.security.JwtService;
+import com.copilot.video.timeline.TimelineClipRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -20,6 +22,7 @@ public class MediaService {
     private final ProjectService projects;
     private final StorageService storage;
     private final JwtService jwt;
+    private final TimelineClipRepository clips;
 
     public record MediaResponse(UUID id, UUID projectId, String originalFilename, String contentType, long sizeBytes,
                                 Long durationMs, Integer width, Integer height, OffsetDateTime createdAt) {}
@@ -58,6 +61,9 @@ public class MediaService {
     public void delete(UUID projectId, UUID mediaId, UUID userId) {
         projects.getOwned(projectId, userId);
         Video v = videos.findByIdAndProject_Id(mediaId, projectId).orElseThrow(() -> ApiException.notFound("Media"));
+        if (clips.existsByVideo_IdAndTrack_LockedTrue(mediaId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "Media is used on a locked track; unlock it before removing the media");
+        }
         videos.delete(v);
         videos.flush();
         storage.delete(v.getStorageKey());

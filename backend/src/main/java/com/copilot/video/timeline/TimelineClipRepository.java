@@ -12,6 +12,7 @@ public interface TimelineClipRepository extends JpaRepository<TimelineClip, UUID
     List<TimelineClip> findByTrack_Project_IdOrderByStartMsAsc(UUID projectId);
     Optional<TimelineClip> findByIdAndTrack_Project_Id(UUID id, UUID projectId);
     long countByTrack_Project_Id(UUID projectId);
+    boolean existsByVideo_IdAndTrack_LockedTrue(UUID videoId);
 
     @Query("select coalesce(max(c.startMs + c.durationMs), 0) from TimelineClip c where c.track.id = :trackId")
     long findTrackEndMs(@Param("trackId") UUID trackId);

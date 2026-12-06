@@ -1,0 +1,36 @@
+{
+  "summary": "Full backend (Java Spring Boot via public URL) and frontend (Playwright) testing of AI Video Editing Copilot foundation. Backend: 10/10 pytest cases passed (health, auth, project CRUD + isolation, media upload/stream with Range 206, timeline rules, commands, versions, effects catalog), plus extra edge probes that all behaved correctly except one minor lock-bypass. Frontend: every requested flow worked: register -> dashboard, logout, wrong password error, demo login, system status, search filter, New Project dialog -> editor, Save -> 'Version 1', disabled Undo/Redo/Export with tooltip, Import sample.mp4 (0:06, 640x360, thumbnail), preview playback, '+' appends to V1 (startMs 0 then 6s), drag onto V2/A1, T1 drop rejected with toast, clip select -> inspector Start/End/Duration, Delete key + inspector remove, mute/lock persisted after reload, locked-lane drop rejected, ruler click seeks to 00:00:05:00, Effects tab shows 10 PLANNED, AI Copilot shows RECEIVED + 'Not connected', delete project with confirm. No page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "DELETE /api/projects/{pid}/media/{mid}", "issue": "Locked tracks can be bypassed. Deleting a media item cascades and removes its clips even when they sit on a LOCKED track (returns 204 and the locked V1 lane ends up with 0 clips), while DELETE /timeline/clips returns 409 on a locked track. Either return 409 or warn before deleting."},
+      {"endpoint": "Backend process (supervisor/uvicorn launcher)", "issue": "/app/backend/server.py runs under uvicorn with WatchFiles watching all of /app/backend. ANY file change under /app/backend (for example adding /app/backend/tests/*.py) reloads it and restarts the Java jar, so the public API returns 502 for about 15 s. I saw this during testing. Limit reload to server.py (--reload-include/--reload-exclude) or turn reload off."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Editor inspector", "issues": ["The inspector area above AI Copilot is short (about 220px). With a clip or media selected, the Source Media/Clip details are cut off and need an inner scroll. Consider a resizable split or more height."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_copilot_api.py", "/app/tests/edge_probe.py", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "Decide how media deletion should treat clips on locked tracks (block with 409 or confirm)",
+    "Restrict uvicorn reload in the launcher so non-server.py changes in /app/backend don't restart the Java backend",
+    "Optional: give the inspector panel more height"
+  ],
+  "critical_code_review_comments": [
+    "MediaService.delete does not check track locks before the DB cascade removes clips",
+    "Stream token (st) is checked against mediaId only. The stream endpoint does not re-check that the user still owns the project after it is issued. This is acceptable if the token TTL is short; check the JwtService stream token TTL",
+    "There is no account or user deletion endpoint, so test users cannot be cleaned up through the API",
+    "Code is well structured: all files are under 200 lines, data-testids are thorough, DTOs are validated, and the global exception handler returns consistent JSON errors"
+  ],
+  "updated_files": ["/app/backend/tests/test_copilot_api.py (new)", "/app/tests/edge_probe.py (new)"],
+  "success_rate": {"backend": "100% (10/10 pytest; 1 minor design-level issue)", "frontend": "100% of requested flows"},
+  "test_credentials": "demo@copilot.dev / Demo-pass-2026 worked. The demo account was only logged into; its data was not modified.",
+  "seed_data_creation": "Created throwaway users test_*_xxxxxx@example.com through register; they cannot be deleted because there is no API for it. Most TEST_ projects were deleted by id. Two UI-created projects ('TEST_UI Project', 'TEST_UI2') were left under throwaway users test_ed_*/test_ed2_*@example.com because their session tokens were lost and there is no psql in the container. They are not visible to the demo user.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend is Java. Run pytest /app/backend/tests/test_copilot_api.py -p no:xdist. Wait about 20 s after creating files under /app/backend, because the uvicorn watcher restarts Java. For Playwright dialog confirms, use an async handler that awaits d.accept(); a sync lambda does not work. Token is stored in localStorage key 'avc_token'."
+}
