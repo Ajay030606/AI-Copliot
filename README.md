@@ -97,6 +97,14 @@ params JSONB). Overlays, timed adjustment layers (V3) and titles (T1) are media-
 Original uploads are never modified. Browser preview approximates filters/overlays/text/speed/volume; reverse and true dissolve mixing are
 stored for the export renderer (Contributor 2).
 
+## Export (FFmpeg) coverage
+
+`render/RenderPlan.java` builds one FFmpeg command from the timeline. Rendered: trims, splits, clip order and gaps, speed
+(video setpts + audio atempo), clip volume, muted tracks, fade in/out, cross dissolve (as a dip from black), glitch (RGB split +
+grain bursts; clip, V3 range, transition), black & white, blur, brightness/contrast/saturation, fire and smoke overlays
+(opacity, position) and audio fades. Not rendered: text titles, glow, reverse. `tests/export_render_test.py` checks A/V sync on a
+trimmed + split + reordered + 2× timeline (flash/beep fixture) and renders an effects timeline.
+
 ## Functional vs placeholder
 
 Milestone 2 adds: AI commands (fire overlay with time range, fire opacity), FFmpeg export with live WebSocket progress, clip drag/trim with snapping, persistent undo/redo (Ctrl+Z / Ctrl+Shift+Z).

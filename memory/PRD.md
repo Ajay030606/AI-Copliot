@@ -36,6 +36,12 @@ User choices: sign-in now (email + password), real video upload & preview.
 - Preview: CSS filters, glitch animation, fire/smoke overlays with position, titles, fades, playbackRate, clip volume, synced background audio (AudioBed).
 - Tests: iteration_4 — backend 36/37 (rules clarify fixed after), frontend all flows; CORS now allows *.preview.emergentagent.com.
 
+## Step 4+5 — Effects optimisation + FFmpeg export (2026-12-06)
+- Preview: continuous playback across cuts (rAF boundary + onEnded, next-clip preload, gap playback, end-frame hold, restart at end); pooled 480p fire/smoke loops; compositor-only glitch with bursts; memoized timeline clips/panels.
+- Export (RenderPlan): trims/splits/order/gaps, speed, volume/mute, fades, dissolve (dip), glitch, B&W, blur, colour, fire/smoke, music fades. Not rendered: text, glow, reverse. A/V sync verified (15 ms max offset) by tests/export_render_test.py.
+- Export dialog: inline preview player, download, coverage note, shimmer progress. Live "Playing" badge, playhead glow.
+- Known: WebSocket push 403 through public ingress (polling fallback works).
+
 ## Backlog
 - P0: more AI-driven effects (glitch transition, cinematic grade, glowing text), razor/split tool.
 - P1: server-side ffprobe metadata/thumbnails, export presets, cancel export, cross-track clip dragging.

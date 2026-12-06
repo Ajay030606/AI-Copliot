@@ -1,0 +1,23 @@
+{
+  "summary": "Frontend-only retest of the iteration-8 end-of-timeline fixes, through the public URL in Playwright. All 4 fixes and all regression checks PASS. (1) TEST_it8_trim_end (sample.mp4 trimmed to 0-3s, only clip): at 3s the title shows 'End · sample.mp4', the video is paused at 2.96s and stays there (checked for 6s, no looping), data-playing='false', no Playing badge, timecode 00:00:03:00. (2) Restart at the End frame works by play button, by Space and by clicking the video: each restarts from 0, plays, and holds again at the end. Prev/next frame from the hold also work (2:28 shows the clip, 3:00 shows End again). (3) TEST_it8_gap (sample2 0-4, gap, sample 6-12, music on A2 = 12.042s) ends on 'End · sample.mp4' showing the held frame at 5.96s, paused. preview-empty is absent and the timecode is 00:00:12:01, the timeline end. (4) c7a8285a: the end timecode is 00:00:09:00. Regression: one press of play runs 0 -> 9s across the cuts at 2.5s and 5s. Fire is visible only 3-7s at opacity 0.7. data-glitch is on only 5-9s. Pausing in the gap at 4:16 pauses the music (4.56P, not advancing), and resuming continues in sync. Export: queued -> running -> completed in about 6s, Preview plays (readyState 4, 9s), Download saves export-<id>.mp4.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "End hold when audio is longer than the video (Editor.loadTimelineAt / onBoundary)", "issue": "Cosmetic. At the last video clip's end (12000ms), onBoundary calls loadTimelineAt(12000, true). No clip matches and ms < durationMs-1, so it enters gap mode: the <video> unmounts and 'Gap — no clip at playhead / Nothing to preview' shows for about 50ms (MutationObserver log: Gap at t=6616, End at t=6669). Then the gap timer reaches 12042 and remounts the video for the End hold, which gives a brief black flash. If the audio tail is long (for example 30s of music over 9s of video), the monitor shows black/'Nothing to preview' for the whole tail and only shows the End frame at the very end. That may be intended because export renders black there too. Optional fix: when no visual clip starts at or after ms, hold the last frame right away while the gap timer keeps running to durationMs.", "selector": "[data-testid=preview-title], [data-testid=preview-empty]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/tests/ui_setup_gap_it8.py"],
+  "action_items": ["Optional (LOW): avoid the about 50ms Gap/black flash before the End hold when audio extends past the last video clip"],
+  "critical_code_review_comments": [
+    "Editor.tsx loadTimelineAt: the hold only applies when ms >= durationMs-1. A trailing audio-only tail plays as a gap (unmounting the video) before the hold. See the LOW issue.",
+    "End hold disables glitch/look at the held frame (playhead == end, outside the 5-9s range). Fine, but the look on the held frame differs from the last played frame."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (skipped as requested)", "frontend": "100%"},
+  "seed_data_creation": "Created TEST_it8_gap (ed44c8ff-...) and TEST_it8_trim_end (51fd5bc8-...) with tests/ui_setup_gap_it8.py. Both deleted by id (204, then GET 404). 1 new export job was added to the project c7a8285a (Playback + export test) by the export regression check.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login testids: login-email-input, login-password-input, login-submit-button (demo@copilot.dev / Demo!2345). Poll timeline-playhead-timecode, preview-title, preview-play-button[data-playing], preview-live-indicator, preview-empty, and preview-video currentTime/paused. To seek, set preview-seek-bar through the native value setter and dispatch an input event. Run tests/ui_setup_gap_it8.py to create the gap and trimmed-end projects, and delete them by id afterwards. Export testids: export-start-button, export-job-status-<id>, export-job-preview-<id>, export-job-download-<id>. The WebSocket 403 is out of scope."
+}
