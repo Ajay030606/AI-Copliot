@@ -180,6 +180,29 @@ public class FfmpegService {
         }
     }
 
+    /** Speech-optimised audio for Whisper: first audio track, mono 16 kHz Opus (~180 KB per minute). */
+    public boolean extractSpeechAudio(Path media, Path out) {
+        return run(List.of(ffmpeg(), "-y", "-loglevel", "error", "-i", media.toString(), "-vn", "-map", "0:a:0", "-ac", "1", "-ar", "16000",
+                "-c:a", "libopus", "-b:a", "24k", "-application", "voip", out.toString()), 600) != null && Files.exists(out);
+    }
+
+    /** Silent intervals [start, end] in seconds (ffmpeg silencedetect), used to tighten speech segment edges. */
+    public List<double[]> silences(Path audio) {
+        String out = run(List.of(ffmpeg(), "-hide_banner", "-nostats", "-i", audio.toString(), "-af", "silencedetect=n=-40dB:d=0.3", "-f", "null", "-"), 120);
+        List<double[]> res = new java.util.ArrayList<>();
+        if (out == null) return res;
+        Double open = null;
+        for (String line : out.split("\n")) {
+            int i = line.indexOf("silence_start: ");
+            int j = line.indexOf("silence_end: ");
+            try {
+                if (i >= 0) open = Double.parseDouble(line.substring(i + 15).trim().split("\\s")[0]);
+                if (j >= 0 && open != null) { res.add(new double[]{open, Double.parseDouble(line.substring(j + 13).trim().split("\\s")[0])}); open = null; }
+            } catch (NumberFormatException ignored) { }
+        }
+        return res;
+    }
+
     public boolean thumbnail(Path video, Path out, long durationMs) {
         String at = String.format(java.util.Locale.ROOT, "%.3f", Math.min(1.0, durationMs / 2000.0));
         return run(List.of(ffmpeg(), "-y", "-loglevel", "error", "-ss", at, "-i", video.toString(), "-frames:v", "1",

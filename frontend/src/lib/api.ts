@@ -1,7 +1,7 @@
 import axios, { AxiosError } from "axios";
 import type {
   AiModel, AuthResponse, Clip, EditOperation, EditResult, ClipPatch, EditingCommand, ExportJob, HistoryStatus, EffectDefinition, Health, Media, Project, ProjectInput,
-  ProjectVersion, Timeline, Track, User,
+  ProjectVersion, Timeline, Track, Transcript, User,
 } from "@/lib/types";
 
 export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL as string;
@@ -71,6 +71,10 @@ export const api = {
   streamUrl: (pid: string, mid: string) =>
     d<{ url: string; thumbnailUrl: string | null }>(http.get(`/projects/${pid}/media/${mid}/stream-url`))
       .then((r) => ({ url: `${BACKEND_URL}${r.url}`, thumbnailUrl: r.thumbnailUrl ? `${BACKEND_URL}${r.thumbnailUrl}` : null })),
+  getTranscript: (pid: string, mid: string) => d<Transcript>(http.get(`/projects/${pid}/media/${mid}/transcript`)),
+  startTranscript: (pid: string, mid: string, language: string) => d<Transcript>(http.post(`/projects/${pid}/media/${mid}/transcript`, { language })),
+  editTranscriptSegment: (pid: string, mid: string, segId: string, text: string) =>
+    d<Transcript>(http.patch(`/projects/${pid}/media/${mid}/transcript/segments/${segId}`, { text })),
   splitClip: (pid: string, cid: string, atMs: number) => d<Clip[]>(http.post(`/projects/${pid}/timeline/clips/${cid}/split`, { atMs })),
 
   getTimeline: (pid: string) => d<Timeline>(http.get(`/projects/${pid}/timeline`)),

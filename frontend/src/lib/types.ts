@@ -175,3 +175,17 @@ export interface ClipPatch {
   durationMs?: number;
   sourceInMs?: number;
 }
+
+export interface TranscriptSegment { id: string; start: number; end: number; text: string; edited: boolean }
+export interface Transcript {
+  mediaId: string;
+  status: "NONE" | "PROCESSING" | "READY" | "FAILED";
+  requestedLanguage: string | null;
+  detectedLanguage: string | null;
+  detectedLanguageName: string | null;
+  supportedLanguage: boolean;
+  segments: TranscriptSegment[];
+  error: string | null;
+  model: string | null;
+  updatedAt: string | null;
+}

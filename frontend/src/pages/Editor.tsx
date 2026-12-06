@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import AssistantPanel from "@/components/editor/AssistantPanel";
 import AudioBed from "@/components/editor/AudioBed";
 import { programLook } from "@/components/editor/programLook";
+import TranscriptPanel from "@/components/editor/TranscriptPanel";
 import EditorToolbar from "@/components/editor/EditorToolbar";
 import ExportDialog from "@/components/editor/ExportDialog";
 import EffectsPanel from "@/components/editor/EffectsPanel";
@@ -246,6 +247,11 @@ export default function Editor() {
   const stableSend = useStable(sendCommand);
   const stableDecide = useStable(decideCommand);
   const stableSelectMedia = useStable((m: Media) => selectMedia(m));
+  const stableSeekSource = useStable((m: Media, sec: number) => {
+    setSelectedMedia(m);
+    setSelectedClipId(null);
+    setPreview({ mediaId: m.id, mode: "source", offsetMs: 0, clipStartMs: 0, sourceInMs: 0, speed: 1, title: m.originalFilename, endMs: 0, seek: { sec, nonce: Date.now(), play: true } });
+  });
   const stableAddToTimeline = useStable((m: Media) => addToTimeline(m));
   const stableDeleteMedia = useStable((m: Media) => { if (selectedMedia?.id === m.id) setSelectedMedia(null); if (preview.mediaId === m.id) setPreview((p) => ({ ...p, mediaId: null })); data.deleteMedia(m); });
   const applyEdits = async (ops: EditOperation[], label?: string) => {
@@ -324,7 +330,7 @@ export default function Editor() {
         <Panel defaultSize={60} minSize={30}>
           <PanelGroup direction="horizontal">
             <Panel defaultSize={21} minSize={14} className="flex flex-col bg-gs-panel">
-              <PanelHeader tabs={[{ id: "media", label: "Media" }, { id: "effects", label: "Effects" }]} active={leftTab} onChange={setLeftTab} />
+              <PanelHeader tabs={[{ id: "media", label: "Media" }, { id: "effects", label: "Effects" }, { id: "transcript", label: "Transcript" }]} active={leftTab} onChange={setLeftTab} />
               <div className="min-h-0 flex-1">
                 {leftTab === "media" ? (
                   <MediaPanel
@@ -338,7 +344,8 @@ export default function Editor() {
                     onAddToTimeline={stableAddToTimeline}
                     onDelete={stableDeleteMedia}
                   />
-                ) : <EffectsPanel onAdd={addFromLibrary} targetLabel={selectedClip?.videoId ? selectedClip.videoName : null} />}
+                ) : leftTab === "effects" ? <EffectsPanel onAdd={addFromLibrary} targetLabel={selectedClip?.videoId ? selectedClip.videoName : null} />
+                  : <TranscriptPanel projectId={projectId} media={media} selected={selectedMedia} onSelectMedia={stableSelectMedia} onSeek={stableSeekSource} />}
               </div>
             </Panel>
             <Handle dir="h" />

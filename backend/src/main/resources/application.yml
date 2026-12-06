@@ -35,6 +35,8 @@ app:
     base-url: ${LLM_BASE_URL}
     api-key: ${EMERGENT_LLM_KEY}
     model: ${LLM_MODEL}
+  stt:
+    api-key: ${GROQ_API_KEY:}
   render:
     ffmpeg-path: ${FFMPEG_PATH}
     ffprobe-path: ${FFPROBE_PATH}
