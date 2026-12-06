@@ -1,0 +1,46 @@
+{
+  "summary": "Milestone 2 testing, backend and UI, run against the public URL. I updated the old pytest file and added /app/tests/api/test_milestone2.py. Both suites pass: 16/16 (10 old, 6 new). Verified: the AI fire overlay at 10-15 s is APPLIED on V2 (opacity 0.85, videoId null); 'reduce' lowers opacity to 0.51; glitch is UNSUPPORTED; an overlapping fire is FAILED; a fire on a locked V2 is FAILED. Undo/redo restores exact state for add, move, trim, delete, mute, lock and AI changes; a new edit clears redo; empty undo/redo returns 409. PATCH move/trim validates correctly (400/409, fire clip must stay on the overlay track). The FFmpeg export reaches COMPLETED in about 10 s; the WebSocket gets increasing progress up to COMPLETED; a second POST returns 409; an empty timeline returns 400; download returns 200 video/mp4. UI: engine badge, Interpreting… then APPLIED, 'Fire Overlay · 85%' clip on V2, Inspector Effect section, preview-fire-overlay only inside the fire range, drag move/trim persisted, overlap toast with revert, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y and toolbar undo/redo with tooltips (ignored while focus is in an input), live export progress, 'Export N%' on the button, and MP4 download. Found 2 backend bugs and 1 frontend bug. Fixed 1 CSS bug: modals were off-centre.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/projects/{id}/commands ('reduce/make fire subtle')", "issue": "TimelineService.setEffectOpacity never calls ensureUnlocked. With V2 locked, the AI opacity change still returns APPLIED and changes opacity from 0.85 to 0.51. Adding a fire on a locked V2 is correctly blocked.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/projects/{id}/exports", "issue": "Race condition: the existsByProject_IdAndStatusIn check and the insert are not atomic. 4 concurrent POSTs all returned 201 and started 4 FFmpeg jobs. A sequential second POST correctly returns 409. Fix with a partial unique index on (project_id) WHERE status IN ('QUEUED','RUNNING'), a project row lock (SELECT … FOR UPDATE), or a per-project in-memory guard."},
+      {"endpoint": "WS /api/ws/events?token=bad", "issue": "When the interceptor rejects the handshake, the backend answers HTTP 200 instead of 401/403. The edge proxy then sends 101 and closes the connection at once, so no data leaks. Call res.setStatusCode(HttpStatus.UNAUTHORIZED) in TokenInterceptor before returning false."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Editor / Inspector", "issue": "The Inspector shows stale data. Editor.tsx keeps selectedClip as a snapshot object (useState<Clip>) and never re-derives it from the timeline. After undo, redo, drag move/trim or an AI opacity change, the Inspector still shows the old values. Reproduced: c2 start was 00:00:11:00; after undo it moved to 10:00 on the timeline, but the Inspector still said 11:00. Fix: store selectedClipId and derive the clip with useMemo from timeline.tracks.", "selector": "[data-testid=inspector-clip-start], [data-testid=inspector-effect-opacity]", "priority": "MEDIUM"},
+      {"component": "Modal (Export dialog, New project dialog)", "issue": "FIXED by testing agent. The dialog's top-left corner sat at the viewport centre, so the dialog appeared bottom-right. Cause: the gsFade keyframe ended with 'transform: none' and its fill-mode 'both' overrode Tailwind -translate-x/y-1/2. Changed the keyframe to use the individual 'translate' property. Both dialogs are now centred (x = 740 for a 440 px wide dialog in a 1920 px viewport).", "selector": "[data-testid=export-dialog]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Inspector for fire clip", "issues": ["The Effect section shows Opacity 85%, but the 'Transform (Planned)' section still shows a placeholder 'Opacity 100%'. These conflict; hide Transform for effect clips or relabel it."]},
+      {"screen": "Preview monitor", "issues": ["The right-hand duration shows the source clip length (00:00:06:00), not the program/timeline length (00:00:16:00). This can confuse users."]},
+      {"screen": "New project dialog", "issues": ["Resolution and frame-rate fields use native <select> elements, which look inconsistent with the rest of the styled UI (minor)."]}
+    ]
+  },
+  "test_report_links": ["/app/tests/api/test_copilot_api.py", "/app/tests/api/test_milestone2.py", "/app/tests/m2_edge_probe.py", "/app/tests/ui_setup_m2.py", "/app/test_reports/pytest/pytest_results_m2.xml"],
+  "action_items": [
+    "Add ensureUnlocked(overlay track) to TimelineService.setEffectOpacity so AI opacity changes on a locked V2 return FAILED",
+    "Make export start atomic per project (DB partial unique index or row lock) so concurrent POSTs cannot start multiple renders",
+    "Editor.tsx: store selectedClipId and derive selectedClip from the timeline so the Inspector updates after undo/redo, drag and AI edits",
+    "WebSocket TokenInterceptor: set a 401 status on rejection",
+    "Optional: hide the planned Transform Opacity row for effect clips; show the program duration in the preview"
+  ],
+  "critical_code_review_comments": [
+    "setEffectOpacity has no lock check (see above). Undo/redo (HistoryService.restore) also ignores track locks, but that matches its snapshot semantics",
+    "ExportEvents.publish: if one session throws, the loop stops and the user's remaining sessions get no message; wrap each send in its own try/catch",
+    "ExportService concurrency check is not atomic (see above). The fixed pool of 2 threads means extra jobs queue up silently",
+    "HistoryService.restore drops clips whose media was deleted. Media deletion is not recorded in history, so undo across a media delete loses clips silently (acceptable, but worth a note in the UI)",
+    "Export download token is bound to jobId only, consistent with media stream tokens"
+  ],
+  "updated_files": ["/app/tests/api/test_copilot_api.py (updated assertions for M2: health, commands, catalog)", "/app/tests/api/test_milestone2.py (new)", "/app/tests/m2_edge_probe.py (new)", "/app/tests/ui_setup_m2.py (new)", "/app/frontend/src/index.css (gsFade keyframe fix for modal centring)"],
+  "success_rate": {"backend": "16/16 regression tests pass. Edge probes found 1 HIGH issue (opacity change on a locked track) and 1 minor concurrency issue", "frontend": "About 95%: all requested flows work; the Inspector shows stale data after edits"},
+  "test_credentials": "demo@copilot.dev / Demo-pass-2026 was used only to log in and read data; demo data was not modified.",
+  "seed_data_creation": "Created throwaway users test_m2_*, test_m2p_*, btest_m2p_* and test_ui2_*@example.com. There is no user-delete API, so they remain. All TEST_ projects were deleted by id. Export MP4 files from the deleted projects may remain in the exports directory.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app && python3 -m pytest tests/api/ -p no:xdist -q (takes about 45 s; uses about 6 LLM calls). test_milestone2.py covers AI fire, history, PATCH, export and WebSocket. To set up a UI test project: python3 /app/tests/ui_setup_m2.py (prints token/pid), then put the token in localStorage 'avc_token' and open /projects/{pid}. The timeline is about 40 px/s at default zoom in a 1920 viewport. About 9 AI calls were used this iteration. To retest the opacity lock bug: lock V2, then send 'make the fire more subtle'; expected FAILED."
+}

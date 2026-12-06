@@ -60,22 +60,31 @@ React + TypeScript frontend · Java 21 / Spring Boot 3.5.3 backend · PostgreSQL
 | POST | /projects/{id}/timeline/clips | trackId, videoId, startMs? (appends if omitted) |
 | DELETE | /projects/{id}/timeline/clips/{clipId} | 409 on locked track |
 | PATCH | /projects/{id}/timeline/tracks/{trackId} | muted, locked |
-| GET / POST | /projects/{id}/commands | stores command, status RECEIVED (not processed) |
+| GET / POST | /projects/{id}/commands | AI (gpt-5.4 via Emergent LLM proxy) interprets → APPLIED / UNSUPPORTED / FAILED |
 | GET | /projects/{id}/effects | applied effects (none can be created yet) |
 | GET | /effects/catalog | planned effects (all `available: false`) |
 | GET / POST | /projects/{id}/versions | Save = new version snapshot (JSONB) |
+| PATCH | /projects/{id}/timeline/clips/{clipId} | move / trim: startMs, durationMs, sourceInMs, trackId (409 on overlap) |
+| GET | /projects/{id}/history | canUndo/canRedo + labels |
+| POST | /projects/{id}/history/undo · /redo | snapshot-based, persisted per project (200 steps) |
+| POST / GET | /projects/{id}/exports | start FFmpeg render / list jobs |
+| GET | /projects/{id}/exports/{jobId}/download-url | signed URL → GET /exports/{jobId}/download?st=… |
+| GET | /assets/fire | public · built-in generated fire loop (preview) |
+| WS | /ws/events?token=JWT | live export progress `{type:"export", job}` |
 
 Errors use one shape: `{timestamp, status, error, message, path}`.
 
 ## Functional vs placeholder
 
+Milestone 2 adds: AI commands (fire overlay with time range, fire opacity), FFmpeg export with live WebSocket progress, clip drag/trim with snapping, persistent undo/redo (Ctrl+Z / Ctrl+Shift+Z).
+
 Functional: email/password auth, dashboard, project CRUD, media upload + thumbnail + playback, timeline display/zoom/playhead/seek, add clip (button or drag & drop), delete clip, mute/lock tracks, Save versions, AI command history (stored), health/status.
 
-Placeholder (honestly labelled in UI): Undo/Redo, Export/render (no FFmpeg yet), effects (catalog only), Transform/effect properties in Inspector, razor/snap tools, AI interpretation of commands, multi-clip compositing in the preview. WebSocket is not used yet (no real-time feature needs it in this milestone).
+Placeholder (honestly labelled in UI): effects other than Fire Overlay, Transform/effect properties in Inspector, razor tool, full multi-layer compositing in the browser preview (Export renders the full mix).
 
 ## Run locally
 
-Prerequisites: JDK 21, Maven 3.9+, PostgreSQL 14+, Node 20+, Yarn 1.x.
+Prerequisites: JDK 21, Maven 3.9+, PostgreSQL 14+, FFmpeg 6+ (with libx264), Node 20+, Yarn 1.x. Set EMERGENT_LLM_KEY / LLM_* for AI commands.
 
 ```bash
 # 1. Database

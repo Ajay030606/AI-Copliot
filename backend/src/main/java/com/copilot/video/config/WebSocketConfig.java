@@ -35,7 +35,9 @@ public class WebSocketConfig implements WebSocketConfigurer {
         @Override
         public boolean beforeHandshake(ServerHttpRequest req, ServerHttpResponse res, WebSocketHandler h, Map<String, Object> attrs) {
             String token = UriComponentsBuilder.fromUri(req.getURI()).build().getQueryParams().getFirst("token");
-            return token != null && jwt.parseAccessToken(token).map(u -> attrs.put(ExportEvents.USER_ATTR, u.id()) == null).orElse(false);
+            boolean ok = token != null && jwt.parseAccessToken(token).map(u -> attrs.put(ExportEvents.USER_ATTR, u.id()) == null).orElse(false);
+            if (!ok) res.setStatusCode(org.springframework.http.HttpStatus.UNAUTHORIZED);
+            return ok;
         }
 
         @Override

@@ -86,12 +86,12 @@ export default function Inspector({ project, clip, track, media, durationMs, onD
           <Field label="Blend" value="screen (luma key)" />
         </Section>
       )}
-      <Section title="Transform" note="Planned">
+      {!clip.effectType && <Section title="Transform" note="Planned">
         <PlannedInput label="Position" value="0, 0" />
         <PlannedInput label="Scale" value="100%" />
         <PlannedInput label="Rotation" value="0°" />
         <PlannedInput label="Opacity" value="100%" />
-      </Section>
+      </Section>}
 
     </div>
   );

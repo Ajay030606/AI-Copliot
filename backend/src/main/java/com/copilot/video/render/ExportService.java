@@ -45,6 +45,12 @@ public class ExportService {
     public record ExportResponse(UUID id, UUID projectId, ExportJob.Status status, double progress, long durationMs,
                                  Long sizeBytes, String error, OffsetDateTime createdAt) {}
 
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    void failInterruptedJobs() {
+        int n = jobs.failInterrupted();
+        if (n > 0) log.info("Marked {} interrupted export job(s) as failed", n);
+    }
+
     @PreDestroy
     void shutdown() {
         pool.shutdownNow();
@@ -72,7 +78,11 @@ public class ExportService {
         job.setUser(users.getReferenceById(userId));
         job.setDurationMs(tl.durationMs());
         job.setOutputKey(UUID.randomUUID() + ".mp4");
-        job = jobs.save(job);
+        try {
+            job = jobs.saveAndFlush(job);
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            throw new ApiException(HttpStatus.CONFLICT, "An export is already running for this project");
+        }
         Path out = Path.of(props.render().exportsDir(), job.getOutputKey());
         List<String> cmd = RenderPlan.build(ffmpeg.ffmpeg(), tl, p.getWidth(), p.getHeight(), p.getFrameRate(),
                 sources::get, ffmpeg.fireAsset(), out);

@@ -126,6 +126,8 @@ public class TimelineService {
     /** Sets opacity on all effect clips of a type; returns how many were changed. */
     @Transactional
     public int setEffectOpacity(UUID projectId, String effectType, double opacity, String label) {
+        tracks.findByProject_IdOrderByPositionAsc(projectId).stream()
+                .filter(t -> t.getTrackType() == TrackType.OVERLAY).forEach(TimelineService::ensureUnlocked);
         TimelineState before = history.capture(projectId);
         List<Effect> list = effects.findByProject_IdOrderByStartMsAsc(projectId).stream()
                 .filter(e -> e.getEffectType().equals(effectType)).toList();

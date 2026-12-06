@@ -41,8 +41,12 @@ public class ExportEvents extends TextWebSocketHandler {
         try {
             TextMessage msg = new TextMessage(mapper.writeValueAsString(Map.of("type", "export", "job", update)));
             for (WebSocketSession s : set) {
-                synchronized (s) {
-                    if (s.isOpen()) s.sendMessage(msg);
+                try {
+                    synchronized (s) {
+                        if (s.isOpen()) s.sendMessage(msg);
+                    }
+                } catch (Exception e) {
+                    log.debug("WebSocket push to one session failed", e);
                 }
             }
         } catch (Exception e) {

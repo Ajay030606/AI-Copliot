@@ -16,7 +16,13 @@ User choices: sign-in now (email + password), real video upload & preview.
 - Editor: toolbar (Save → version snapshot; Undo/Redo/Export disabled + labelled), media library (upload w/ progress, thumbnails, delete, drag), effects catalog (planned), preview monitor (play/pause, frame step, timecode, source/program modes), multi-track timeline (ruler, zoom, playhead seek, clips, DnD, mute/lock, Delete key), inspector (sequence/source/clip details, planned transform), AI copilot panel (commands stored as RECEIVED, engine "Not connected").
 - Testing: iteration_1 — backend 10/10, frontend all flows pass. Fixed afterwards: media delete on locked track → 409; project delete with media → was 500, now 204.
 
+## Milestone 2 (2026-12-06)
+- AI commands: gpt-5.4 through Emergent LLM proxy (raw HTTP from Java, JSON mode) → add_fire_overlay / set_fire_opacity; others UNSUPPORTED. Fire = built-in FFmpeg-generated loop (/root/app-data/assets/fire.mp4, auto-regenerated if missing), luma-keyed screen blend.
+- Export: FFmpeg 7.0.2 static (/root/tools/ffmpeg), RenderPlan builds one filter graph; async job pool; progress via -progress pipe → DB + WebSocket /api/ws/events; signed download.
+- Clip drag/move/trim with snapping (PATCH clip; overlap → 409).
+- Undo/redo: timeline_operations table with before/after JSONB snapshots (tracks, clips, effects).
+
 ## Backlog
-- P0: Undo/Redo (command history), clip move/trim on timeline, FFmpeg probe for server-side metadata + thumbnails.
-- P1: FFmpeg render/export pipeline with job status over WebSocket; AI command parsing → timeline operations; effects engine (overlay/transition/color/text).
+- P0: more AI-driven effects (glitch transition, cinematic grade, glowing text), razor/split tool.
+- P1: server-side ffprobe metadata/thumbnails, export presets, cancel export, cross-track clip dragging.
 - P2: version restore/compare, object storage backend, account settings, collaboration.

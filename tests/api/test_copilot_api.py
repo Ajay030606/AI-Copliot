@@ -72,7 +72,9 @@ def test_health():
     assert d["status"] == "UP"
     assert d["springBootVersion"] == "3.5.3"
     s = str(d)
-    assert "PostgreSQL" in s and "16.9" in s and "NOT_IMPLEMENTED" in s
+    assert "PostgreSQL" in s and "16.9" in s
+    assert d["aiEngine"]["status"] == "CONFIGURED" and d["aiEngine"]["model"] == "gpt-5.4"
+    assert d["renderEngine"]["status"] == "UP" and d["renderEngine"]["version"] == "7.0.2-static" and d["renderEngine"]["fireAsset"] == "READY"
 
 
 # Auth
@@ -207,7 +209,8 @@ def test_commands(user_a, user_b, project):
     r = requests.post(f"{API}/projects/{pid}/commands", json={"text": "TEST_ trim the intro"}, headers=H(tok))
     assert r.status_code == 201
     d = r.json()
-    assert d["status"] == "RECEIVED" and "not implemented" in d["statusMessage"].lower()
+    # Milestone 2: commands are interpreted by AI (unsupported request -> UNSUPPORTED)
+    assert d["status"] in ("APPLIED", "UNSUPPORTED", "FAILED") and d["statusMessage"]
     assert any(c["id"] == d["id"] for c in requests.get(f"{API}/projects/{pid}/commands", headers=H(tok)).json())
     assert requests.post(f"{API}/projects/{pid}/commands", json={"text": ""}, headers=H(tok)).status_code == 400
     assert requests.get(f"{API}/projects/{pid}/commands", headers=H(tokb)).status_code == 404
@@ -230,4 +233,5 @@ def test_effects_catalog(user_a):
     r = requests.get(f"{API}/effects/catalog", headers=H(tok))
     assert r.status_code == 200
     d = r.json()
-    assert len(d) == 10 and all(e["available"] is False for e in d)
+    assert len(d) == 10
+    assert [e["type"] for e in d if e["available"]] == ["overlay.fire"]

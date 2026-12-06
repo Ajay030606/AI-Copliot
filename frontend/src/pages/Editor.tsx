@@ -39,7 +39,7 @@ export default function Editor() {
   const data = useEditorData(projectId);
   const { project, media, timeline, commands, versions, uploads } = data;
   const [leftTab, setLeftTab] = useState("media");
-  const [selectedClip, setSelectedClip] = useState<Clip | null>(null);
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
   const [playheadMs, setPlayheadMs] = useState(0);
   const [preview, setPreview] = useState<PreviewState>({ mediaId: null, mode: null, offsetMs: 0, title: null, seek: null });
@@ -65,14 +65,14 @@ export default function Editor() {
     return hits.length ? Math.max(...hits.map((c) => c.opacity ?? 0.85)) : null;
   }, [timeline, playheadMs]);
 
+  const selectedClip = useMemo(
+    () => timeline?.tracks.flatMap((t) => t.clips).find((c) => c.id === selectedClipId) ?? null,
+    [timeline, selectedClipId],
+  );
   const clipTrack = useMemo(
     () => (selectedClip && timeline ? timeline.tracks.find((t) => t.id === selectedClip.trackId) ?? null : null),
     [selectedClip, timeline],
   );
-
-  useEffect(() => {
-    if (selectedClip && timeline && !timeline.tracks.some((t) => t.clips.some((c) => c.id === selectedClip.id))) setSelectedClip(null);
-  }, [timeline, selectedClip]);
 
   const loadTimelineAt = useCallback((ms: number) => {
     setPlayheadMs(ms);
@@ -91,12 +91,12 @@ export default function Editor() {
 
   const selectMedia = (m: Media) => {
     setSelectedMedia(m);
-    setSelectedClip(null);
+    setSelectedClipId(null);
     setPreview({ mediaId: m.id, mode: "source", offsetMs: 0, title: m.originalFilename, seek: { sec: 0, nonce: Date.now() } });
   };
 
   const selectClip = (c: Clip | null) => {
-    setSelectedClip(c);
+    setSelectedClipId(c?.id ?? null);
     if (c) loadTimelineAt(playheadMs >= c.startMs && playheadMs < c.startMs + c.durationMs ? playheadMs : c.startMs);
   };
 
@@ -179,6 +179,7 @@ export default function Editor() {
                 title={preview.title}
                 mode={preview.mode}
                 aspect={project.width / project.height}
+                programMs={timeline.durationMs}
                 fps={project.frameRate}
                 seek={preview.seek}
                 offsetMs={preview.offsetMs}

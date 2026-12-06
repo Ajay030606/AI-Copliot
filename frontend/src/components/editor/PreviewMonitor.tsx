@@ -15,6 +15,7 @@ interface Props {
   seek: { sec: number; nonce: number } | null;
   offsetMs: number;
   fireOpacity: number | null;
+  programMs: number;
   onTime: (sec: number) => void;
 }
 
@@ -35,7 +36,7 @@ function useFit(aspect: number) {
   return { ref, size };
 }
 
-const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, offsetMs, fireOpacity, onTime }, handle) {
+const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, offsetMs, fireOpacity, programMs, onTime }, handle) {
   const video = useRef<HTMLVideoElement>(null);
   const { ref, size } = useFit(aspect);
   const [playing, setPlaying] = useState(false);
@@ -122,7 +123,7 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
           <Tip label="Next frame"><button data-testid="preview-next-frame-button" className="gs-icon-btn" disabled={!src} onClick={() => step(1)}><StepForward size={14} /></button></Tip>
           <Tip label={muted ? "Unmute" : "Mute"}><button data-testid="preview-mute-button" className="gs-icon-btn" disabled={!src} onClick={() => setMuted((m) => !m)}>{muted ? <VolumeX size={14} /> : <Volume2 size={14} />}</button></Tip>
         </div>
-        <span data-testid="preview-duration" className="w-[96px] text-right font-mono text-[12px] text-gs-faint">{timecode(duration * 1000, fps)}</span>
+        <span data-testid="preview-duration" className="w-[96px] text-right font-mono text-[12px] text-gs-faint">{timecode(mode === "timeline" ? programMs : duration * 1000, fps)}</span>
       </div>
     </div>
   );
