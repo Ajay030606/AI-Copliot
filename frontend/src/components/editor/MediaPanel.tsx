@@ -1,3 +1,4 @@
+import React from "react";
 import { AlertTriangle, AudioLines, Film, Plus, Trash2, Upload as UploadIcon, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Tip } from "@/components/common/Tip";
@@ -34,7 +35,7 @@ function Thumb({ m, streamUrl }: { m: Media; streamUrl: Props["streamUrl"] }) {
   );
 }
 
-export default function MediaPanel({ media, uploads, selectedId, streamUrl, onSelect, onUpload, onAddToTimeline, onDelete, onDismissUpload }: Props) {
+function MediaPanel({ media, uploads, selectedId, streamUrl, onSelect, onUpload, onAddToTimeline, onDelete, onDismissUpload }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
 
@@ -147,3 +148,5 @@ export default function MediaPanel({ media, uploads, selectedId, streamUrl, onSe
     </div>
   );
 }
+
+export default React.memo(MediaPanel);

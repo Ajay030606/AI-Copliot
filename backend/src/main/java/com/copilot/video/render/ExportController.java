@@ -61,10 +61,41 @@ public class ExportController {
     }
 
     @GetMapping("/assets/fire")
-    public ResponseEntity<Resource> fireAsset() {
-        if (!Files.exists(ffmpeg.fireAsset())) throw ApiException.notFound("Fire asset");
+    public ResponseEntity<Resource> fireAsset(@RequestParam(required = false) String variant) {
+        if ("webp".equals(variant) && Files.exists(ffmpeg.fireWebpPreview())) {
+            return ResponseEntity.ok().contentType(MediaType.parseMediaType("image/webp"))
+                    .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
+                    .body(new FileSystemResource(ffmpeg.fireWebpPreview()));
+        }
+        if ("alpha".equals(variant)) {
+            Path file = ffmpeg.ensureFireAlphaPreview();
+            if (!Files.exists(file)) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Fire preview is still preparing");
+            return ResponseEntity.ok().contentType(MediaType.parseMediaType("video/webm"))
+                    .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
+                    .body(new FileSystemResource(file));
+        }
+        return asset(ffmpeg.fireAsset(), variant, "Fire asset");
+    }
+
+    @GetMapping("/assets/smoke")
+    public ResponseEntity<Resource> smokeAsset(@RequestParam(required = false) String variant) {
+        return asset(ffmpeg.smokeAsset(), variant, "Smoke asset");
+    }
+
+    @GetMapping("/assets/title-font")
+    public ResponseEntity<Resource> titleFont() {
+        Path file = ffmpeg.titleFont();
+        if (!Files.exists(file)) throw ApiException.notFound("Title font");
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("font/ttf"))
+                .header(HttpHeaders.CACHE_CONTROL, "public, max-age=604800, immutable")
+                .body(new FileSystemResource(file));
+    }
+
+    private ResponseEntity<Resource> asset(Path full, String variant, String name) {
+        Path file = "preview".equals(variant) && Files.exists(ffmpeg.previewOf(full)) ? ffmpeg.previewOf(full) : full;
+        if (!Files.exists(file)) throw ApiException.notFound(name);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("video/mp4"))
-                .header(HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
-                .body(new FileSystemResource(ffmpeg.fireAsset()));
+                .header(HttpHeaders.CACHE_CONTROL, file.equals(full) && "preview".equals(variant) ? "no-cache" : "public, max-age=86400")
+                .body(new FileSystemResource(file));
     }
 }

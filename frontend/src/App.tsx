@@ -6,6 +6,7 @@ import AuthPage from "@/pages/AuthPage";
 import Dashboard from "@/pages/Dashboard";
 import Editor from "@/pages/Editor";
 import AppShell from "@/components/layout/AppShell";
+import { TITLE_FONT_URL } from "@/lib/api";
 
 function Protected({ children }: { children: React.ReactElement }) {
   const { user, loading } = useAuth();
@@ -23,6 +24,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        <style>{`@font-face{font-family:"Copilot Title";src:url("${TITLE_FONT_URL}") format("truetype");font-style:normal;font-weight:700;font-display:swap;}`}</style>
         <Routes>
           <Route path="/login" element={<PublicOnly><AuthPage mode="login" /></PublicOnly>} />
           <Route path="/register" element={<PublicOnly><AuthPage mode="register" /></PublicOnly>} />

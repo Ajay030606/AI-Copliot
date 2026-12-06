@@ -1,0 +1,39 @@
+{
+  "summary": "Step 4+5 testing (playback continuity, gaps, fire pool, glitch, live UI, FFmpeg export UI and API, AI Copilot regression), done through the public URL. MAIN BUG FIXED: on project 'Playback + export test', one press of play goes 0 -> 9s without stopping. It passes the same-source cut at 2.5s and the file-end cut to sample2 at 5.0s, and data-playing stays 'true'. Gaps: on a TEST_ project (sample2 0-4s, gap 4-6s, sample 6-12s), the playhead moves in real time through the gap and sample.mp4 starts on its own at 6s. Fire: [data-overlay-pool=fire] is one element, the same DOM node for the whole run. preview-fire-overlay shows only from 3s to 7s, with opacity 0.7 and the pool video playing; outside that range it is hidden, paused and at opacity 0. Moving the Inspector opacity slider from 85 to 80 updates the pool's opacity to 0.8 live. Glitch: data-glitch=on, the gs-glitch class and preview-glitch-scan appear only from 5s to 9s, and data-glitch=off before that. The 'Playing' badge shows while playing. Export UI: the dialog opens, the job goes queued -> running 44% -> 73% -> completed, the inline player loads (readyState 4, duration 9s), Download saves export-<id>.mp4, and ffprobe shows h264 1280x720 + aac, 9.000s. The coverage details list what is and is not rendered. Export API pytest: 3/3 pass (empty timeline 400 'The timeline is empty', auth required, bad stream token 404, gap timeline renders 12.0s h264+aac, ?variant=preview 200). export_render_test.py: RESULT PASS, max A/V offset 15 ms. AI Copilot: 'Make this clip black and white' on a selected clip -> proposal -> Apply -> APPLIED and the preview filter becomes grayscale(1). NEW BUG: when playback ends or the playhead is in a gap, the play/pause state goes stale. Pausing in a gap leaves the background music playing.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/ws/events (WebSocket)", "issue": "The handshake still returns 403 through the public ingress (it was reported in iteration 4 and is still unfixed). The Export dialog shows 'Live channel offline · polling'. Export progress still updates by polling, so it works, but live push is broken."},
+      {"endpoint": "tests/export_render_test.py", "issue": "It never deletes the 'Export sync test' and 'Export effects test' projects it creates in the demo account. 6 of them from earlier runs are still there. I deleted only the 2 my run created."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PreviewMonitor play state (gap / end of timeline)", "issue": "When the program moves into a gap or reaches the end of the timeline, the <video> unmounts (src=null) without a pause event. PreviewMonitor's `playing` state stays true. Results: (1) at the end (9s or 12s) data-playing stays 'true', the 'Playing' badge and the pause icon stay up, and the monitor shows 'Gap — no clip at playhead / Nothing to preview'; (2) pressing pause in a gap stops the playhead, but data-playing stays 'true' and the badge and pause icon stay; (3) programPlaying stays true, so AudioBed keeps the A2 music playing while the playhead is paused. Measured: audio went 5.12 -> 7.17s while the playhead was frozen at 5:04, so audio and picture drift apart. Fix: in PreviewMonitor add useEffect(() => { if (!src) setPlaying(false); }, [src]). Or compute the 'playing' passed to onPlayingChange as (playing && !!src) || gapPlaying.", "selector": "[data-testid=preview-play-button][data-playing], [data-testid=preview-live-indicator], [data-testid^=preview-audio-]", "priority": "HIGH"},
+      {"component": "End of timeline", "issue": "After the last clip, the title reads 'Gap — no clip at playhead' and the monitor shows 'Nothing to preview'. It should stop on the last frame or show an 'End' state.", "selector": "[data-testid=preview-title]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Export dialog", "issues": ["The inline preview player is cut off at the bottom of the job list (max-h 380px scroll). Users have to scroll to see the controls."]}
+    ]
+  },
+  "test_report_links": ["/app/tests/api/test_export_api.py", "/app/tests/export_render_test.py", "/app/test_reports/pytest/export_api.xml"],
+  "action_items": [
+    "HIGH: Reset PreviewMonitor `playing` when the src goes null (gap or end of timeline), so the play button, the live badge and the AudioBed music stop when the user pauses in a gap or playback reaches the end",
+    "Make export_render_test.py delete the projects it creates (s.delete /projects/{pid}), and remove the 6 leftover 'Export sync/effects test' projects in the demo account",
+    "Investigate the WebSocket 403 through the ingress (carried over from iteration 4)",
+    "Optional: show an end-of-program state instead of 'Gap — no clip at playhead' when the playhead reaches the timeline duration"
+  ],
+  "critical_code_review_comments": [
+    "PreviewMonitor.tsx: the `playing` state depends only on the video's onPlay/onPause events. Unmounting the video when it enters a gap or reaches the end never fires onPause, which leaves the state stale (the root cause of the HIGH bug).",
+    "Editor.tsx gap ticker: setPlayheadMs's updater calls setGapPlaying and schedules loadTimelineAt inside the updater function. That works, but it is a side effect inside a state updater (React StrictMode runs updaters twice, so it could schedule two loads in dev).",
+    "Editor.tsx nextClip only preloads a clip that starts within ±40ms of the current clip's end. After a gap there is no preload, which may cause a short stall when the clip after a gap starts (it was not visible in testing).",
+    "The ExportDialog inline preview uses the full download URL without ?variant=preview, even though the backend supports a preview variant."
+  ],
+  "updated_files": ["/app/tests/api/test_export_api.py (new)"],
+  "success_rate": {"backend": "100% (3/3 export API pytest + export_render_test PASS)", "frontend": "~85% (all requested flows pass; stale play-state/audio-in-gap bug)"},
+  "seed_data_creation": "I created the TEST_gap_ui project (with sample/sample2/music, a fire effect and a B&W edit) and the pytest TEST_export_* projects, then deleted all of them. I deleted the 2 'Export sync/effects test' projects my export_render_test.py run created. I left one export job on project c7a8285a. I did not modify 'Playback + export test'.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login testids: login-email-input, login-password-input, login-submit-button. Playback check: open /projects/c7a8285a-..., click preview-play-button, and poll timeline-playhead-timecode plus preview-play-button[data-playing] every 500ms. Autoplay works in headless after the click. Gap repro: create a project with sample2 on V1 and sample PATCHed to startMs 6000, add music.mp3 on A2, play, then pause at about 4.5s. data-playing stays 'true' and the audio element keeps playing. Export API regression: cd /app/tests/api && python -m pytest -q test_export_api.py -p no:cacheprovider -p no:xdist (about 5s)."
+}

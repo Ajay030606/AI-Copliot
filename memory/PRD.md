@@ -29,7 +29,29 @@ User choices: sign-in now (email + password), real video upload & preview.
 - Timeline: cross-track drag (compatible tracks), split at playhead (S / razor), delete, trim, move, undo/redo; PUT timeline state, POST split.
 - Command editor (pre-Step-2 request): merge/append/remove/move/trim/split/delete_range/close_gaps/reorder/duplicate/set_track/fire ops — atomic, undoable.
 
+## Contributor 1 — AI editing commands + effects (2026-12-06)
+- Propose → approve workflow (commands API + approve/reject), structured EditOperation DTOs, dry-run validation, clarification questions, rule-based fallback, model picker (Claude Opus 5.5 default, Sonnet 5.5, GPT 6 Luna, Rules).
+- 21 operations (clip edits, effects, transitions, text, audio); follow-ups use selected clip + previous command targets.
+- Effects library with Add buttons; Inspector controls (speed, volume, reverse, colour, effect opacity/intensity/position, text). Smoke asset generated like fire.
+- Preview: CSS filters, glitch animation, fire/smoke overlays with position, titles, fades, playbackRate, clip volume, synced background audio (AudioBed).
+- Tests: iteration_4 — backend 36/37 (rules clarify fixed after), frontend all flows; CORS now allows *.preview.emergentagent.com.
+
+## Step 4+5 — Effects optimisation + FFmpeg export (2026-12-06)
+- Preview: continuous playback across cuts (rAF boundary + onEnded, next-clip preload, gap playback, end-frame hold, restart at end); pooled 480p fire/smoke loops; compositor-only glitch with bursts; memoized timeline clips/panels.
+- Export (RenderPlan): trims/splits/order/gaps, speed, volume/mute, fades, true dissolve, text titles, glitch, B&W, blur, colour, fire/smoke, music fades. Not rendered: glow, reverse. A/V sync verified (15 ms max offset) by tests/export_render_test.py.
+- Export dialog: inline preview player, download, coverage note, shimmer progress. Live "Playing" badge, playhead glow.
+- Known: WebSocket push 403 through public ingress (polling fallback works).
+
+## True dissolve, exported titles, and timeline smoothing (2026-12-06)
+- Cross dissolve now blends the incoming clip over an opaque held frame from the outgoing clip in both preview and FFmpeg output; normalized midpoint verification produced RGB (125, 0, 125) for red→blue, with no black dip.
+- Text clips export through FFmpeg/libass using a bundled DejaVu Sans Bold font. Font, colour, opacity, size, timing, and top/center/bottom/lower-third positions share the preview geometry contract; measured exported title bounds now match preview bounds.
+- Fire/smoke preview players remain mounted through a 220 ms fade-out and use soft entrance/exit envelopes; title and filter opacity transitions are smoothed. Overlay exit was browser-verified visible from opacity 0.61 down to 0 before hiding.
+- Program playback reports media time through a frame clock; the timeline playhead uses compositor transforms and short interpolation instead of layout-changing `left` updates.
+- Shared title font is served cacheably from `/api/assets/title-font`; export coverage UI now accurately lists true dissolve and titles.
+- Verification: Maven package PASS; TypeScript PASS; `backend/tests/test_transition_titles.py` + export API regression 11/11 PASS; legacy render/effects test PASS with 15 ms max A/V offset; no mocked APIs.
+- Main files: `backend/.../render/{AssTitleFile,FfmpegService,ExportController,ExportService,RenderPlan}.java`, `backend/src/main/resources/fonts/DejaVuSans-Bold.ttf`, `frontend/src/{App.tsx,index.css,lib/api.ts}`, `frontend/src/components/editor/{PreviewMonitor,Timeline,programLook,ExportDialog}.tsx`, and render/UI regression tests.
+
 ## Backlog
 - P0: more AI-driven effects (glitch transition, cinematic grade, glowing text), razor/split tool.
 - P1: server-side ffprobe metadata/thumbnails, export presets, cancel export, cross-track clip dragging.
-- P2: version restore/compare, object storage backend, account settings, collaboration.
+- P2: moving-motion dissolve handles (current true dissolve holds the outgoing final frame), version restore/compare, object storage backend, account settings, collaboration.

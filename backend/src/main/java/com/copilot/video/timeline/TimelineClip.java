@@ -27,4 +27,20 @@ public class TimelineClip extends BaseEntity {
 
     @Column(name = "source_in_ms", nullable = false)
     private long sourceInMs;
+
+    /** Playback rate: timeline duration = source span / speed. */
+    @Column(nullable = false)
+    private double speed = 1.0;
+
+    @Column(nullable = false)
+    private boolean reversed;
+
+    /** Audio gain (0 = silent, 1 = original, up to 2). */
+    @Column(nullable = false)
+    private double volume = 1.0;
+
+    /** Length of source media consumed by this clip. */
+    public long sourceSpanMs() {
+        return Math.round(durationMs * speed);
+    }
 }

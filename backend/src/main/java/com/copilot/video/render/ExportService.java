@@ -1,5 +1,7 @@
 package com.copilot.video.render;
 
+import com.copilot.video.timeline.EffectNames;
+
 import com.copilot.video.common.ApiException;
 import com.copilot.video.config.AppProperties;
 import com.copilot.video.media.StorageService;
@@ -65,8 +67,12 @@ public class ExportService {
         if (jobs.existsByProject_IdAndStatusIn(projectId, List.of(ExportJob.Status.QUEUED, ExportJob.Status.RUNNING))) {
             throw new ApiException(HttpStatus.CONFLICT, "An export is already running for this project");
         }
-        if (tl.tracks().stream().flatMap(t -> t.clips().stream()).anyMatch(c -> c.effectType() != null) && !Files.exists(ffmpeg.fireAsset())) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The fire overlay asset is still being generated; try again shortly");
+        Map<String, Path> assets = Map.of(EffectNames.FIRE, ffmpeg.fireAsset(), EffectNames.SMOKE, ffmpeg.smokeAsset());
+        for (Map.Entry<String, Path> a : assets.entrySet()) {
+            boolean used = tl.tracks().stream().flatMap(t -> t.clips().stream()).anyMatch(c -> a.getKey().equals(c.effectType()));
+            if (used && !Files.exists(a.getValue())) {
+                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "The " + EffectNames.label(a.getKey()).toLowerCase() + " asset is still being generated; try again shortly");
+            }
         }
         Map<UUID, RenderPlan.Source> sources = new HashMap<>();
         for (Video v : videos.findByProject_IdOrderByCreatedAtDesc(projectId)) {
@@ -84,10 +90,16 @@ public class ExportService {
             throw new ApiException(HttpStatus.CONFLICT, "An export is already running for this project");
         }
         Path out = Path.of(props.render().exportsDir(), job.getOutputKey());
+        Path titleFile;
+        try {
+            titleFile = AssTitleFile.write(tl, p.getWidth(), p.getHeight(), out);
+        } catch (Exception e) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Could not prepare titles for export");
+        }
         List<String> cmd = RenderPlan.build(ffmpeg.ffmpeg(), tl, p.getWidth(), p.getHeight(), p.getFrameRate(),
-                sources::get, ffmpeg.fireAsset(), out);
+                sources::get, assets, titleFile, ffmpeg.titleFont().getParent(), out);
         UUID jobId = job.getId();
-        Runnable task = () -> run(jobId, userId, cmd, out, tl.durationMs());
+        Runnable task = () -> run(jobId, userId, cmd, out, titleFile, tl.durationMs());
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
                 new org.springframework.transaction.support.TransactionSynchronization() {
                     @Override
@@ -112,7 +124,7 @@ public class ExportService {
         return Path.of(props.render().exportsDir(), job.getOutputKey());
     }
 
-    private void run(UUID jobId, UUID userId, List<String> cmd, Path out, long durationMs) {
+    private void run(UUID jobId, UUID userId, List<String> cmd, Path out, Path titleFile, long durationMs) {
         update(jobId, userId, j -> { j.setStatus(ExportJob.Status.RUNNING); j.setProgress(0); });
         Path errLog = out.resolveSibling(out.getFileName() + ".log");
         try {
@@ -138,6 +150,8 @@ public class ExportService {
             log.warn("Export {} failed: {}", jobId, e.getMessage());
             String msg = e.getMessage() == null ? "Render failed" : e.getMessage();
             update(jobId, userId, j -> { j.setStatus(ExportJob.Status.FAILED); j.setError(msg); });
+        } finally {
+            if (titleFile != null) try { Files.deleteIfExists(titleFile); } catch (Exception ignored) { }
         }
     }
 

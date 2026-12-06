@@ -4,15 +4,25 @@ set -euo pipefail
 ENV_FILE="${ENV_FILE:-/app/backend/.env}"
 set -a; source "$ENV_FILE"; set +a
 
+# Binaries are bundled under /root/tools (persists across pod restarts). apt is only a last-resort fallback.
+if [ ! -x "$PG_HOME/bin/initdb" ]; then
+  echo "Bundled PostgreSQL missing at $PG_HOME - falling back to apt" >&2
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql >/dev/null 2>&1 || true
+  /etc/init.d/postgresql stop >/dev/null 2>&1 || true
+  PG_HOME=/usr/lib/postgresql/15
+fi
+export LD_LIBRARY_PATH="${PG_LIB:-}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
 PG_USER_OS=pgrun
 DB_NAME_PG="${DB_URL##*/}"
 
 id "$PG_USER_OS" >/dev/null 2>&1 || useradd -r -M -s /bin/bash "$PG_USER_OS"
 mkdir -p "$(dirname "$PG_DATA_DIR")"
 chmod 711 /root "$(dirname "$PG_DATA_DIR")"
-chmod -R a+rX "$PG_HOME"
+chmod 711 /root/tools 2>/dev/null || true
+chmod -R a+rX "$PG_HOME" ${PG_ROOT:+"$PG_ROOT"}
 
-run_pg() { su "$PG_USER_OS" -c "$*"; }
+run_pg() { su "$PG_USER_OS" -c "LD_LIBRARY_PATH=$LD_LIBRARY_PATH $*"; }
 
 if [ ! -f "$PG_DATA_DIR/PG_VERSION" ]; then
   mkdir -p "$PG_DATA_DIR" && chown "$PG_USER_OS" "$PG_DATA_DIR" && chmod 700 "$PG_DATA_DIR"
@@ -30,7 +40,7 @@ rm -f "$PG_DATA_DIR/postmaster.pid"
 SQL="DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='$DB_USERNAME') THEN CREATE ROLE $DB_USERNAME LOGIN; END IF; END \$\$;
 ALTER ROLE $DB_USERNAME WITH LOGIN PASSWORD '$DB_PASSWORD';
 CREATE DATABASE $DB_NAME_PG OWNER $DB_USERNAME;"
-echo "$SQL" | su "$PG_USER_OS" -c "$PG_HOME/bin/postgres --single -D $PG_DATA_DIR postgres" >/dev/null 2>&1 || true
+echo "$SQL" | su "$PG_USER_OS" -c "LD_LIBRARY_PATH=$LD_LIBRARY_PATH $PG_HOME/bin/postgres --single -D $PG_DATA_DIR postgres" >/dev/null 2>&1 || true
 
 # Local connections need a password; trust only for the OS-level socket used by the superuser.
 cat > "$PG_DATA_DIR/pg_hba.conf" <<EOF

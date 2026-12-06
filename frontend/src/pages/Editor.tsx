@@ -3,9 +3,10 @@ import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import AssistantPanel from "@/components/editor/AssistantPanel";
+import AudioBed from "@/components/editor/AudioBed";
+import { programLook } from "@/components/editor/programLook";
 import EditorToolbar from "@/components/editor/EditorToolbar";
 import ExportDialog from "@/components/editor/ExportDialog";
-import { useHealth } from "@/lib/useHealth";
 import EffectsPanel from "@/components/editor/EffectsPanel";
 import Inspector from "@/components/editor/Inspector";
 import MediaPanel from "@/components/editor/MediaPanel";
@@ -13,15 +14,29 @@ import PreviewMonitor, { PreviewHandle } from "@/components/editor/PreviewMonito
 import Timeline, { acceptsMedia } from "@/components/editor/Timeline";
 import { useEditorData } from "@/components/editor/useEditorData";
 import { LAST_PROJECT_KEY } from "@/components/layout/AppShell";
-import type { Clip, Media } from "@/lib/types";
+import type { Clip, EditOperation, Media } from "@/lib/types";
+
+/** Stable function identity that always calls the latest closure (lets memoized panels skip playhead re-renders). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function useStable<T extends (...args: any[]) => any>(fn: T): T {
+  const ref = useRef(fn);
+  ref.current = fn;
+  return useCallback(((...args: Parameters<T>) => ref.current(...args)) as T, []);
+}
+
 
 interface PreviewState {
   mediaId: string | null;
   mode: "source" | "timeline" | null;
   offsetMs: number;
+  clipStartMs: number;
+  sourceInMs: number;
+  speed: number;
   title: string | null;
   endMs: number;
-  seek: { sec: number; nonce: number; play?: boolean } | null;
+  /** End-of-timeline still frame: the monitor is paused on the last frame and ignores time updates. */
+  hold?: boolean;
+  seek: { sec: number; nonce: number; play?: boolean; pause?: boolean } | null;
 }
 
 function PanelHeader({ tabs, active, onChange }: { tabs: { id: string; label: string }[]; active: string; onChange: (id: string) => void }) {
@@ -44,28 +59,56 @@ export default function Editor() {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
   const [playheadMs, setPlayheadMs] = useState(0);
-  const [preview, setPreview] = useState<PreviewState>({ mediaId: null, mode: null, offsetMs: 0, title: null, endMs: 0, seek: null });
+  const [preview, setPreview] = useState<PreviewState>({ mediaId: null, mode: null, offsetMs: 0, clipStartMs: 0, sourceInMs: 0, speed: 1, title: null, endMs: 0, seek: null });
+  const [programPlaying, setProgramPlaying] = useState(false);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const { health } = useHealth(60000);
   const previewRef = useRef<PreviewHandle>(null);
 
   useEffect(() => { localStorage.setItem(LAST_PROJECT_KEY, projectId); }, [projectId]);
 
+  // Resolved stream URLs: lets a cut switch the <video> src in the same render as the seek (no stale-frame flash).
+  const resolvedSrc = useRef(new Map<string, string>());
+  const resolve = useCallback((mediaId: string) => data.streamUrl(mediaId).then((s) => { resolvedSrc.current.set(mediaId, s.url); return s.url; }), [data.streamUrl]);
   useEffect(() => {
     if (!preview.mediaId) { setPreviewSrc(null); return; }
     let alive = true;
-    data.streamUrl(preview.mediaId).then((s) => alive && setPreviewSrc(s.url)).catch(() => alive && setPreviewSrc(null));
+    resolve(preview.mediaId).then((u) => alive && setPreviewSrc(u)).catch(() => alive && setPreviewSrc(null));
     return () => { alive = false; };
-  }, [preview.mediaId, data.streamUrl]);
+  }, [preview.mediaId, resolve]);
+  const programSrc = preview.mediaId ? resolvedSrc.current.get(preview.mediaId) ?? previewSrc : null;
 
-  const fireOpacity = useMemo(() => {
+  const visualClips = useMemo(() => (timeline ? timeline.tracks.filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted)
+    .flatMap((t) => t.clips).filter((c) => c.videoId).sort((a, b) => a.startMs - b.startMs) : []), [timeline]);
+  const programClip = useMemo(() => {
     if (!timeline) return null;
-    const hits = timeline.tracks.filter((t) => t.type === "OVERLAY" && !t.muted).flatMap((t) => t.clips)
-      .filter((c) => c.effectType === "overlay.fire" && playheadMs >= c.startMs && playheadMs < c.startMs + c.durationMs);
-    return hits.length ? Math.max(...hits.map((c) => c.opacity ?? 0.85)) : null;
+    return timeline.tracks.filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted).flatMap((t) => t.clips)
+      .find((c) => c.videoId && playheadMs >= c.startMs && playheadMs < c.startMs + c.durationMs) ?? null;
   }, [timeline, playheadMs]);
+  const look = useMemo(() => (timeline ? programLook(timeline, playheadMs, programClip) : null), [timeline, playheadMs, programClip]);
+  const dissolveFrom = useMemo(() => {
+    const e = programClip?.effects.find((fx) => fx.type === "transition.dissolve");
+    const durationMs = Number(e?.params.duration ?? 0) * 1000;
+    if (!e || !durationMs || playheadMs >= (programClip?.startMs ?? 0) + durationMs) return null;
+    const from = visualClips.find((c) => c.id === e.params.fromClipId);
+    return from?.videoId ? { clip: from, durationMs } : null;
+  }, [programClip, playheadMs, visualClips]);
+  const [dissolveSrc, setDissolveSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (!dissolveFrom?.clip.videoId) { setDissolveSrc(null); return; }
+    const cached = resolvedSrc.current.get(dissolveFrom.clip.videoId);
+    if (cached) { setDissolveSrc(cached); return; }
+    resolve(dissolveFrom.clip.videoId).then((url) => alive && setDissolveSrc(url)).catch(() => alive && setDissolveSrc(null));
+    return () => { alive = false; };
+  }, [dissolveFrom?.clip.videoId, resolve]);
+  const dissolveBackdrop = dissolveFrom && dissolveSrc ? {
+    src: dissolveSrc,
+    sec: (dissolveFrom.clip.sourceInMs + Math.max(0, dissolveFrom.clip.durationMs - 40) * (dissolveFrom.clip.speed || 1)) / 1000,
+  } : null;
+  const audioClips = useMemo(() => (timeline ? timeline.tracks.filter((t) => t.type === "AUDIO" && !t.muted).flatMap((t) => t.clips)
+    .filter((c) => c.videoId && playheadMs >= c.startMs && playheadMs < c.startMs + c.durationMs) : []), [timeline, playheadMs]);
 
   const selectedClip = useMemo(
     () => timeline?.tracks.flatMap((t) => t.clips).find((c) => c.id === selectedClipId) ?? null,
@@ -84,13 +127,75 @@ export default function Editor() {
       .flatMap((t) => t.clips)
       .find((c) => c.videoId && ms >= c.startMs && ms < c.startMs + c.durationMs);
     if (!hit || !hit.videoId) {
-      setPreview({ mediaId: null, mode: "timeline", offsetMs: ms, title: "Gap — no clip at playhead", endMs: 0, seek: null });
+      // End of timeline: hold the last frame of the latest-ending video clip instead of showing an empty gap.
+      const last = ms >= timeline.durationMs - 1 ? timeline.tracks.filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted)
+        .flatMap((t) => t.clips).filter((c) => c.videoId).sort((a, b) => (b.startMs + b.durationMs) - (a.startMs + a.durationMs))[0] : undefined;
+      if (last?.videoId) {
+        setGapPlaying(false);
+        const endMs = last.startMs + last.durationMs;
+        setPlayheadMs(Math.max(endMs, ms));
+        setPreview({ mediaId: last.videoId, mode: "timeline", offsetMs: last.startMs - last.sourceInMs, clipStartMs: last.startMs, sourceInMs: last.sourceInMs,
+          speed: last.speed || 1, title: `End · ${last.videoName}`, endMs: endMs + 1, hold: true,
+          seek: { sec: (last.sourceInMs + Math.max(0, last.durationMs - 40) * (last.speed || 1)) / 1000, nonce: Date.now(), play: false, pause: true } });
+        return;
+      }
+      setGapPlaying(play && ms < timeline.durationMs);
+      setPreview({ mediaId: null, mode: "timeline", offsetMs: ms, clipStartMs: ms, sourceInMs: 0, speed: 1, title: "Gap — no clip at playhead", endMs: 0, seek: null });
       return;
     }
+    setGapPlaying(false);
     const offsetMs = hit.startMs - hit.sourceInMs;
-    setPreview({ mediaId: hit.videoId, mode: "timeline", offsetMs, title: hit.videoName, endMs: hit.startMs + hit.durationMs,
-      seek: { sec: (ms - offsetMs) / 1000, nonce: Date.now(), play } });
+    setPreview({ mediaId: hit.videoId, mode: "timeline", offsetMs, clipStartMs: hit.startMs, sourceInMs: hit.sourceInMs, speed: hit.speed || 1,
+      title: hit.videoName + (hit.speed !== 1 ? ` · ${hit.speed}×` : ""), endMs: hit.startMs + hit.durationMs,
+      seek: { sec: (hit.sourceInMs + (ms - hit.startMs) * (hit.speed || 1)) / 1000, nonce: Date.now(), play } });
   }, [timeline]);
+
+  // Re-sync the program monitor when an edit changes the clip under the playhead (speed, trim, move, delete).
+  useEffect(() => {
+    if (!timeline || preview.mode !== "timeline") return;
+    const c = programClip;
+    const stale = c ? c.videoId !== preview.mediaId || c.startMs !== preview.clipStartMs || c.sourceInMs !== preview.sourceInMs
+      || (c.speed || 1) !== preview.speed || c.startMs + c.durationMs !== preview.endMs : preview.mediaId != null;
+    if (stale) loadTimelineAt(playheadMs, programPlaying);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeline]);
+
+  const overlayKinds = useMemo(() => Array.from(new Set((timeline?.tracks ?? []).flatMap((t) => t.clips)
+    .map((c) => c.effectType).filter((t): t is string => t === "overlay.fire" || t === "overlay.smoke").map((t) => t.split(".")[1]))), [timeline]);
+
+  // Next clip after the current cut: preloaded so playback continues without stalling.
+  const nextClip = useMemo(() => (preview.mode === "timeline" && preview.endMs > 0
+    ? visualClips.find((c) => c.startMs >= preview.endMs - 40 && c.startMs <= preview.endMs + 40) ?? null : null), [visualClips, preview.mode, preview.endMs]);
+  const [preloadSrc, setPreloadSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (nextClip?.videoId) resolve(nextClip.videoId).then((u) => alive && setPreloadSrc(u)).catch(() => {});
+    else setPreloadSrc(null);
+    return () => { alive = false; };
+  }, [nextClip, resolve]);
+  const boundarySec = preview.mode === "timeline" && preview.mediaId
+    ? (preview.sourceInMs + (preview.endMs - preview.clipStartMs) * preview.speed) / 1000 : null;
+  const onBoundary = useCallback(() => { if (!preview.hold) loadTimelineAt(preview.endMs, true); }, [loadTimelineAt, preview.endMs, preview.hold]);
+
+  // Gaps play as black at real-time speed and continue into the next clip.
+  const [gapPlaying, setGapPlaying] = useState(false);
+  useEffect(() => {
+    if (!gapPlaying || !timeline) return;
+    let last = performance.now();
+    const id = window.setInterval(() => {
+      const now = performance.now();
+      const dt = now - last;
+      last = now;
+      setPlayheadMs((ms) => {
+        const next = ms + dt;
+        const upcoming = visualClips.find((c) => c.startMs + c.durationMs > ms);
+        if (upcoming && next >= upcoming.startMs) { setGapPlaying(false); window.setTimeout(() => loadTimelineAt(upcoming.startMs, true), 0); return upcoming.startMs; }
+        if (next >= timeline.durationMs) { setGapPlaying(false); window.setTimeout(() => loadTimelineAt(timeline.durationMs), 0); return timeline.durationMs; }
+        return next;
+      });
+    }, 50);
+    return () => window.clearInterval(id);
+  }, [gapPlaying, timeline, visualClips, loadTimelineAt]);
 
   const startedRef = useRef(false);
   useEffect(() => {
@@ -99,16 +204,15 @@ export default function Editor() {
 
   const playFromGap = () => {
     if (!timeline) return;
-    const next = timeline.tracks.filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted)
-      .flatMap((t) => t.clips).filter((c) => c.videoId && c.startMs >= playheadMs)
-      .sort((a, b) => a.startMs - b.startMs)[0];
-    if (next) loadTimelineAt(next.startMs, true); else toast.message("No video after the playhead");
+    if (gapPlaying) { setGapPlaying(false); return; }
+    if (preview.hold || playheadMs >= timeline.durationMs - 50) { loadTimelineAt(0, true); return; }
+    setGapPlaying(true);
   };
 
   const selectMedia = (m: Media) => {
     setSelectedMedia(m);
     setSelectedClipId(null);
-    setPreview({ mediaId: m.id, mode: "source", offsetMs: 0, title: m.originalFilename, endMs: 0, seek: { sec: 0, nonce: Date.now() } });
+    setPreview({ mediaId: m.id, mode: "source", offsetMs: 0, clipStartMs: 0, sourceInMs: 0, speed: 1, title: m.originalFilename, endMs: 0, seek: { sec: 0, nonce: Date.now() } });
   };
 
   const selectClip = (c: Clip | null) => {
@@ -128,6 +232,45 @@ export default function Editor() {
   const addToTimeline = (m: Media) => {
     const track = timeline?.tracks.find((t) => t.name === (m.contentType.startsWith("audio/") ? "A1" : "V1"));
     if (track && acceptsMedia(track, m)) data.addClip(track.id, m.id);
+  };
+
+  const selectedLabel = selectedClip
+    ? `${selectedClip.videoName ?? "Clip"} · ${clipTrack?.name ?? ""} ${(selectedClip.startMs / 1000).toFixed(1)}s` : null;
+
+  const sendCommand = (text: string, model: string | null) => data.sendCommand(text, selectedClipId, model);
+  const decideCommand = async (id: string, approve: boolean) => {
+    const c = await data.decideCommand(id, approve);
+    const first = c?.status === "APPLIED" ? c.targets.clips[0] : undefined;
+    if (first) setSelectedClipId(first);
+    return c;
+  };
+  const stableSend = useStable(sendCommand);
+  const stableDecide = useStable(decideCommand);
+  const stableSelectMedia = useStable((m: Media) => selectMedia(m));
+  const stableAddToTimeline = useStable((m: Media) => addToTimeline(m));
+  const stableDeleteMedia = useStable((m: Media) => { if (selectedMedia?.id === m.id) setSelectedMedia(null); if (preview.mediaId === m.id) setPreview((p) => ({ ...p, mediaId: null })); data.deleteMedia(m); });
+  const applyEdits = async (ops: EditOperation[], label?: string) => {
+    const r = await data.applyEdits(ops, label);
+    if (r?.clipTargets[0]) setSelectedClipId(r.clipTargets[0]);
+    return r;
+  };
+
+  /** Effects library "Add": filters go on the selected video clip, overlays/text/adjustments at the playhead. */
+  const addFromLibrary = (kind: string) => {
+    const at = Math.round(playheadMs) / 1000;
+    const mediaClip = selectedClip?.videoId ? selectedClip : null;
+    const range = mediaClip ? { clip_id: mediaClip.id } : { start_sec: at, end_sec: at + 5 };
+    if (kind === "text") { applyEdits([{ operation: "ADD_TEXT", text: "TITLE", start_sec: at, duration_sec: 3 }], "Add title"); return; }
+    if (["fade_in", "fade_out", "cross_dissolve", "glitch_transition"].includes(kind)) {
+      if (!mediaClip) { toast.error("Select a video clip on the timeline first"); return; }
+      applyEdits([{ operation: "ADD_TRANSITION", transition: kind === "glitch_transition" ? "glitch" : kind, clip_id: mediaClip.id }], "Add transition");
+      return;
+    }
+    if (kind === "fire" || kind === "smoke") {
+      applyEdits([{ operation: "ADD_EFFECT", effect: kind, ...(mediaClip ? { start_sec: mediaClip.startMs / 1000, end_sec: (mediaClip.startMs + mediaClip.durationMs) / 1000 } : range) }], `Add ${kind}`);
+      return;
+    }
+    applyEdits([{ operation: "ADD_EFFECT", effect: kind, ...range }], `Add ${kind}`);
   };
 
   const save = useCallback(async () => {
@@ -176,6 +319,7 @@ export default function Editor() {
         onRedo={data.redo}
         onExport={() => setExportOpen(true)}
       />
+      <AudioBed clips={preview.mode === "timeline" ? audioClips : []} playheadMs={playheadMs} playing={(programPlaying || gapPlaying) && preview.mode === "timeline"} streamUrl={data.streamUrl} />
       <ExportDialog open={exportOpen} onOpenChange={setExportOpen} project={project} timelineMs={timeline.durationMs} jobs={data.exports} live={data.socketOpen} onStart={data.startExport} />
       <PanelGroup direction="vertical" className="min-h-0 flex-1">
         <Panel defaultSize={60} minSize={30}>
@@ -189,20 +333,20 @@ export default function Editor() {
                     uploads={uploads}
                     selectedId={selectedMedia?.id ?? null}
                     streamUrl={data.streamUrl}
-                    onSelect={selectMedia}
+                    onSelect={stableSelectMedia}
                     onUpload={data.uploadFiles}
                     onDismissUpload={data.dismissUpload}
-                    onAddToTimeline={addToTimeline}
-                    onDelete={(m) => { if (selectedMedia?.id === m.id) setSelectedMedia(null); if (preview.mediaId === m.id) setPreview((p) => ({ ...p, mediaId: null })); data.deleteMedia(m); }}
+                    onAddToTimeline={stableAddToTimeline}
+                    onDelete={stableDeleteMedia}
                   />
-                ) : <EffectsPanel />}
+                ) : <EffectsPanel onAdd={addFromLibrary} targetLabel={selectedClip?.videoId ? selectedClip.videoName : null} />}
               </div>
             </Panel>
             <Handle dir="h" />
             <Panel defaultSize={53} minSize={30}>
               <PreviewMonitor
                 ref={previewRef}
-                src={previewSrc}
+                src={programSrc}
                 title={preview.title}
                 mode={preview.mode}
                 aspect={project.width / project.height}
@@ -213,10 +357,18 @@ export default function Editor() {
                 fps={project.frameRate}
                 seek={preview.seek}
                 offsetMs={preview.offsetMs}
-                fireOpacity={fireOpacity}
+                look={look}
+                onPlayingChange={setProgramPlaying}
+                boundarySec={boundarySec}
+                onBoundary={onBoundary}
+                preloadSrc={preloadSrc}
+                overlayKinds={overlayKinds}
+                gapPlaying={gapPlaying}
+                atEnd={!!preview.hold}
+                dissolveBackdrop={dissolveBackdrop}
                 onTime={(sec, playing) => {
-                  if (preview.mode !== "timeline" || !preview.mediaId) return;
-                  const ms = preview.offsetMs + sec * 1000;
+                  if (preview.mode !== "timeline" || !preview.mediaId || preview.hold) return;
+                  const ms = preview.clipStartMs + (sec * 1000 - preview.sourceInMs) / preview.speed;
                   if (ms >= preview.endMs - 15) loadTimelineAt(preview.endMs, playing);
                   else setPlayheadMs(ms);
                 }}
@@ -225,17 +377,17 @@ export default function Editor() {
             <Handle dir="h" />
             <Panel defaultSize={26} minSize={18}>
               <PanelGroup direction="vertical">
-                <Panel defaultSize={52} minSize={20} className="flex flex-col bg-gs-panel">
+                <Panel defaultSize={44} minSize={20} className="flex flex-col bg-gs-panel">
                   <PanelHeader tabs={[{ id: "inspector", label: "Inspector" }]} active="inspector" onChange={() => {}} />
                   <div className="min-h-0 flex-1">
-                    <Inspector project={project} clip={selectedClip} track={clipTrack} media={selectedMedia} durationMs={timeline.durationMs} onDeleteClip={data.deleteClip} />
+                    <Inspector project={project} clip={selectedClip} track={clipTrack} media={selectedMedia} durationMs={timeline.durationMs} onDeleteClip={data.deleteClip} onEdit={applyEdits} />
                   </div>
                 </Panel>
                 <Handle dir="v" />
-                <Panel defaultSize={48} minSize={25} className="flex flex-col bg-gs-panel">
+                <Panel defaultSize={56} minSize={25} className="flex flex-col bg-gs-panel">
                   <PanelHeader tabs={[{ id: "copilot", label: "AI Copilot" }]} active="copilot" onChange={() => {}} />
                   <div className="min-h-0 flex-1">
-                    <AssistantPanel commands={commands} onSend={data.sendCommand} engineModel={health?.aiEngine.status === "CONFIGURED" ? health.aiEngine.model ?? "AI" : null} />
+                    <AssistantPanel commands={commands} selectedLabel={selectedLabel} onSend={stableSend} onDecide={stableDecide} />
                   </div>
                 </Panel>
               </PanelGroup>
@@ -257,6 +409,7 @@ export default function Editor() {
             onUpdateClip={data.updateClip}
             onSplit={splitAtPlayhead}
             onDeleteSelected={() => selectedClip && data.deleteClip(selectedClip.id)}
+            playing={programPlaying || gapPlaying}
           />
         </Panel>
       </PanelGroup>

@@ -33,4 +33,12 @@ public class EditingCommand extends BaseEntity {
     @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
     private String interpretation;
+
+    /** Validated, id-resolved operations awaiting approval (and, once applied, the clips/effects they touched). */
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
+    private String proposal;
+
+    /** Which interpreter produced the proposal: model id, or "rules" for the rule-based fallback. */
+    private String engine;
 }

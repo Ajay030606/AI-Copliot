@@ -1,6 +1,6 @@
 import axios, { AxiosError } from "axios";
 import type {
-  AuthResponse, Clip, ClipPatch, EditingCommand, ExportJob, HistoryStatus, EffectDefinition, Health, Media, Project, ProjectInput,
+  AiModel, AuthResponse, Clip, EditOperation, EditResult, ClipPatch, EditingCommand, ExportJob, HistoryStatus, EffectDefinition, Health, Media, Project, ProjectInput,
   ProjectVersion, Timeline, Track, User,
 } from "@/lib/types";
 
@@ -8,6 +8,11 @@ export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL as string;
 const TOKEN_KEY = "avc_token";
 
 export const FIRE_ASSET_URL = `${BACKEND_URL}/api/assets/fire`;
+export const SMOKE_ASSET_URL = `${BACKEND_URL}/api/assets/smoke`;
+export const TITLE_FONT_URL = `${BACKEND_URL}/api/assets/title-font`;
+/** Lightweight 480p loops for the browser preview (export uses the full-size assets). */
+export const FIRE_PREVIEW_URL = `${FIRE_ASSET_URL}?variant=webp`;
+export const SMOKE_PREVIEW_URL = `${SMOKE_ASSET_URL}?variant=preview`;
 export const eventsSocketUrl = (token: string) =>
   `${BACKEND_URL.replace(/^http/, "ws")}/api/ws/events?token=${encodeURIComponent(token)}`;
 
@@ -39,6 +44,7 @@ export function errorMessage(e: unknown, fallback = "Something went wrong"): str
     const data = e.response?.data as { message?: string } | undefined;
     if (data?.message) return data.message;
     if (!e.response) return "Cannot reach the backend service";
+    if ([502, 503, 504].includes(e.response.status)) return "The server is starting up — please try again in a minute";
   }
   return fallback;
 }
@@ -83,7 +89,12 @@ export const api = {
     d<Track>(http.patch(`/projects/${pid}/timeline/tracks/${tid}`, body)),
 
   listCommands: (pid: string) => d<EditingCommand[]>(http.get(`/projects/${pid}/commands`)),
-  sendCommand: (pid: string, text: string) => d<EditingCommand>(http.post(`/projects/${pid}/commands`, { text })),
+  sendCommand: (pid: string, body: { text: string; selectedClipId?: string | null; model?: string | null }) =>
+    d<EditingCommand>(http.post(`/projects/${pid}/commands`, body)),
+  approveCommand: (pid: string, cid: string) => d<EditingCommand>(http.post(`/projects/${pid}/commands/${cid}/approve`)),
+  rejectCommand: (pid: string, cid: string) => d<EditingCommand>(http.post(`/projects/${pid}/commands/${cid}/reject`)),
+  applyEdits: (pid: string, operations: EditOperation[], label?: string) => d<EditResult>(http.post(`/projects/${pid}/edits`, { operations, label })),
+  aiModels: () => d<{ default: string; models: AiModel[] }>(http.get("/ai/models")),
 
   effectCatalog: () => d<EffectDefinition[]>(http.get("/effects/catalog")),
 

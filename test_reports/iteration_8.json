@@ -1,0 +1,41 @@
+{
+  "summary": "Retest of the iteration-7 fixes through the public URL. All 5 requested items pass on the scenarios in the brief. I found 1 new HIGH bug and 2 MEDIUM bugs in the end-of-timeline hold, using cases the brief did not cover. (1) Project 'Playback + export test' (9s): one press of play runs 0 -> 9s across the cuts at 2.5s and 5s. At the end, data-playing='false', the live indicator is gone, the title reads 'End · sample2.mp4', preview-video is still mounted and paused at 3.96s showing the last frame, and preview-empty is absent. Fire overlay: visible only 3-7s at opacity 0.7. Glitch: data-glitch=on only 5-9s. (2) Gap project TEST_it8_gap (sample2 0-4s, sample 6-12s, music on A2): the playhead runs through the gap and sample.mp4 starts on its own at 6s. Pausing in the gap at 4:28 sets data-playing=false, removes the badge and pauses the A2 audio (4.97 P, it does not advance). Play from the gap resumes, and the audio and the playhead continue in sync. (3) Export dialog: queued -> running -> completed in about 7s. Preview loads the inline player (readyState 4, 9s) and scrolls it fully into view inside the job list (scrollTop moved; the player rect is inside the container). The list max-height is min(60vh, 560px). Download saves export-<id>.mp4. (4) export_render_test.py: RESULT PASS, max A/V offset 15 ms. It now deletes its projects, and the 6 earlier leftovers are gone. test_export_api.py: 3/3 pass.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "tests/export_render_test.py", "issue": "Cleanup runs only on the success path. If an assert fails mid-run (for example export FAILED), the projects stay in the demo account. Wrap the body in try/finally."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "End-of-timeline hold (Editor.loadTimelineAt + PreviewMonitor seek effect)", "issue": "If the last clip is trimmed so it ends before the end of its media file, playback never stops at the end. Repro: sample.mp4 trimmed to source 0-3s as the only clip. Press play. At 3s the title switches to 'End · sample.mp4', but the <video> keeps playing (2.97 -> 3.16 -> 3.10 -> 3.04 ... R). It loops over frames past the out-point, which are not part of the program. data-playing stays 'true' and the 'Playing' badge stays on screen indefinitely. This is the same stale state the brief describes, through a different path. RCA: the hold calls setPreview with seek {play:false}. The seek effect only sets currentTime and never pauses, so the still-playing video crosses boundarySec (endMs+1) again. The rAF fires onBoundary, which calls loadTimelineAt(end), which seeks back, and the cycle repeats. It worked on c7a8285a only because sample2.mp4 reaches its file end there and fires 'ended'. Fix: in PreviewMonitor's seek effect, call v.pause() when seek.play === false (or pause explicitly in the end-hold branch).", "selector": "[data-testid=preview-play-button][data-playing], [data-testid=preview-live-indicator]", "priority": "HIGH"},
+      {"component": "Play at end of timeline", "issue": "When the end frame is held, pressing play (button or Space) does not restart from 0. On c7a8285a, clicking play at 'End' leaves data-playing='false' and the timecode at 08:28: it plays 40ms, hits the boundary and holds again. On the trimmed clip it starts the loop above. Before the hold existed, playFromGap restarted from 0. Fix: in toggle (or the Editor), if timelineMode and playheadMs >= programMs - ~50, call loadTimelineAt(0, true).", "selector": "[data-testid=preview-play-button]", "priority": "MEDIUM"},
+      {"component": "End hold when audio is longer than the video", "issue": "On TEST_it8_gap, timeline.durationMs is 12042 (music.mp3 runs 12.042s) and the last video ends at 12000. The end-hold condition needs a clip end >= durationMs-1, so nothing matches. The last 42ms play as a gap, and the monitor ends on 'Gap — no clip at playhead / Nothing to preview' (preview-empty is shown). data-playing does correctly go to false. Fix: hold the last visual clip whose end <= ms (the latest-ending visual clip) when no visual clip follows ms.", "selector": "[data-testid=preview-title], [data-testid=preview-empty]", "priority": "MEDIUM"},
+      {"component": "End timecode", "issue": "At the end hold, the timecode shows 00:00:08:28 instead of 00:00:09:00. setPlayheadMs(endMs) is overwritten by onTime from the seek to endMs-40ms. Cosmetic.", "selector": "[data-testid=timeline-playhead-timecode]", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Export dialog", "issues": ["Several job previews can be open at once and all autoplay with sound at the same time. Consider closing or pausing the other players when a new Preview opens."]}
+    ]
+  },
+  "test_report_links": ["/app/tests/export_render_test.py", "/app/tests/api/test_export_api.py", "/app/tests/ui_setup_gap_it8.py"],
+  "action_items": [
+    "HIGH: Pause the video when the end-of-timeline hold seeks with play:false (PreviewMonitor seek effect: if seek.play === false, call v.pause()). A last clip trimmed before its file end currently loops past the out-point forever, with data-playing='true' and the badge stuck on",
+    "MEDIUM: Pressing play or Space at the end of the timeline should restart from 0",
+    "MEDIUM: When audio runs past the last video clip, hold the last visual clip at the end instead of showing 'Nothing to preview'",
+    "LOW: Show the timeline duration (09:00) as the timecode at the end hold",
+    "Minor: try/finally cleanup in export_render_test.py; only one export preview should play at a time"
+  ],
+  "critical_code_review_comments": [
+    "Editor.loadTimelineAt end-hold branch: `.filter(c => end >= durationMs-1)[0]` only matches when a visual clip ends exactly at durationMs. Audio, text or adjustment clips that extend durationMs break it.",
+    "PreviewMonitor seek effect: a `play:false` seek is not treated as an explicit pause. Any caller that means 'stop here' leaves a playing video running.",
+    "The boundary rAF is re-armed on every setPreview, because the boundaryRef reset depends on [boundarySec, src]. Together with the seek-back this produces the loop in the HIGH bug."
+  ],
+  "updated_files": ["/app/tests/ui_setup_gap_it8.py (new helper that creates the TEST_ gap and trimmed-end projects)"],
+  "success_rate": {"backend": "100% (export_render_test PASS, export API 3/3)", "frontend": "~80% (all requested scenarios pass; 1 HIGH + 2 MEDIUM edge bugs in the end hold)"},
+  "seed_data_creation": "Created TEST_it8_gap (571d4bc5...) and TEST_it8_trim_end (20c9150f...) and deleted both by id (204). One new export job (ec95b8d3...) was added to the existing 'Playback + export test' project by the UI export test. The demo account now holds only its 3 original projects.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Log in at /login with testids login-email-input, login-password-input, login-submit-button (demo@copilot.dev / Demo!2345). To check playback, poll timeline-playhead-timecode, preview-play-button[data-playing], preview-live-indicator, preview-title and preview-video currentTime/paused every 500ms. Run `REACT_APP_BACKEND_URL=... python3 tests/ui_setup_gap_it8.py` to create the gap and trimmed-end projects (it prints their ids), and delete them by id afterwards. The trimmed-end project reproduces the HIGH end-hold loop. To verify the fix, press play on it: by about 3.5s data-playing should be 'false' and video.paused should be true. The Export button is the toolbar button with text 'Export'. The WebSocket 403 is out of scope.",
+  "rca of the issue": "End-hold loop: loadTimelineAt(end) calls setPreview with seek {sec: end-40ms, play:false}. PreviewMonitor applies it with v.currentTime = sec only, so the video keeps playing. The boundaryRef resets (fired=false) because boundarySec changed to endMs+1. The rAF sees currentTime >= boundary and calls onBoundary, which runs loadTimelineAt(endMs+1, true), lands in the end hold again and seeks back. This repeats every ~200ms. The 'ended' event only stops it when the clip's out-point equals the media file end, which is the case on c7a8285a."
+}

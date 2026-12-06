@@ -1,0 +1,2 @@
+ffmpeg=7:5.1.9-0+deb12u1
+postgresql=15+248+deb12u2

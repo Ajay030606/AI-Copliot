@@ -63,7 +63,33 @@ export interface Clip {
   layer: number;
   effectType: string | null;
   opacity: number | null;
+  speed: number;
+  reversed: boolean;
+  volume: number;
+  effects: ClipEffect[];
 }
+
+export interface ClipEffect {
+  id: string;
+  type: string;
+  kind: string;
+  label: string;
+  params: Record<string, any>;
+  startMs: number;
+  endMs: number | null;
+}
+
+/** Structured editing operation (snake_case, mirrors the Java EditOperation DTO). */
+export type EditOperation = { operation: string } & Record<string, string | number | boolean | string[] | null | undefined>;
+
+export interface EditResult {
+  messages: string[];
+  clipTargets: string[];
+  effectTargets: string[];
+  timeline: Timeline;
+}
+
+export interface AiModel { id: string; label: string; note: string }
 
 export interface Track {
   id: string;
@@ -82,7 +108,7 @@ export interface Timeline {
   tracks: Track[];
 }
 
-export type CommandStatus = "RECEIVED" | "PROCESSING" | "APPLIED" | "UNSUPPORTED" | "FAILED";
+export type CommandStatus = "RECEIVED" | "PROCESSING" | "PROPOSED" | "NEEDS_CLARIFICATION" | "APPLIED" | "REJECTED" | "UNSUPPORTED" | "FAILED";
 
 export interface EditingCommand {
   id: string;
@@ -90,6 +116,10 @@ export interface EditingCommand {
   status: CommandStatus;
   statusMessage: string | null;
   createdAt: string;
+  engine: string | null;
+  operations: { operation: string; description: string | null }[];
+  proposal: EditOperation[] | null;
+  targets: { clips: string[]; effects: string[] };
 }
 
 export interface EffectDefinition {
