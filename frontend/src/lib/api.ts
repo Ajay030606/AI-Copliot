@@ -1,0 +1,78 @@
+import axios, { AxiosError } from "axios";
+import type {
+  AuthResponse, Clip, EditingCommand, EffectDefinition, Health, Media, Project, ProjectInput,
+  ProjectVersion, Timeline, Track, User,
+} from "@/lib/types";
+
+export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL as string;
+const TOKEN_KEY = "avc_token";
+
+export const tokenStore = {
+  get: () => localStorage.getItem(TOKEN_KEY),
+  set: (t: string) => localStorage.setItem(TOKEN_KEY, t),
+  clear: () => localStorage.removeItem(TOKEN_KEY),
+};
+
+export const http = axios.create({ baseURL: `${BACKEND_URL}/api` });
+
+http.interceptors.request.use((config) => {
+  const token = tokenStore.get();
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+let onUnauthorized: () => void = () => {};
+export const setUnauthorizedHandler = (fn: () => void) => { onUnauthorized = fn; };
+
+http.interceptors.response.use(undefined, (error: AxiosError) => {
+  const url = error.config?.url ?? "";
+  if (error.response?.status === 401 && !url.startsWith("/auth/login")) onUnauthorized();
+  return Promise.reject(error);
+});
+
+export function errorMessage(e: unknown, fallback = "Something went wrong"): string {
+  if (axios.isAxiosError(e)) {
+    const data = e.response?.data as { message?: string } | undefined;
+    if (data?.message) return data.message;
+    if (!e.response) return "Cannot reach the backend service";
+  }
+  return fallback;
+}
+
+const d = <T,>(p: Promise<{ data: T }>) => p.then((r) => r.data);
+
+export const api = {
+  health: () => d<Health>(http.get("/health")),
+  register: (body: { email: string; password: string; displayName: string }) => d<AuthResponse>(http.post("/auth/register", body)),
+  login: (body: { email: string; password: string }) => d<AuthResponse>(http.post("/auth/login", body)),
+  me: () => d<User>(http.get("/auth/me")),
+
+  listProjects: () => d<Project[]>(http.get("/projects")),
+  getProject: (id: string) => d<Project>(http.get(`/projects/${id}`)),
+  createProject: (body: ProjectInput) => d<Project>(http.post("/projects", body)),
+  deleteProject: (id: string) => http.delete(`/projects/${id}`),
+
+  listMedia: (pid: string) => d<Media[]>(http.get(`/projects/${pid}/media`)),
+  uploadMedia: (pid: string, form: FormData, onProgress: (pct: number) => void) =>
+    d<Media>(http.post(`/projects/${pid}/media`, form, {
+      onUploadProgress: (e) => onProgress(e.total ? Math.round((e.loaded / e.total) * 100) : 0),
+    })),
+  deleteMedia: (pid: string, mid: string) => http.delete(`/projects/${pid}/media/${mid}`),
+  streamUrl: (pid: string, mid: string) =>
+    d<{ url: string }>(http.get(`/projects/${pid}/media/${mid}/stream-url`)).then((r) => `${BACKEND_URL}${r.url}`),
+
+  getTimeline: (pid: string) => d<Timeline>(http.get(`/projects/${pid}/timeline`)),
+  addClip: (pid: string, body: { trackId: string; videoId: string; startMs?: number }) =>
+    d<Clip>(http.post(`/projects/${pid}/timeline/clips`, body)),
+  deleteClip: (pid: string, cid: string) => http.delete(`/projects/${pid}/timeline/clips/${cid}`),
+  updateTrack: (pid: string, tid: string, body: { muted?: boolean; locked?: boolean }) =>
+    d<Track>(http.patch(`/projects/${pid}/timeline/tracks/${tid}`, body)),
+
+  listCommands: (pid: string) => d<EditingCommand[]>(http.get(`/projects/${pid}/commands`)),
+  sendCommand: (pid: string, text: string) => d<EditingCommand>(http.post(`/projects/${pid}/commands`, { text })),
+
+  effectCatalog: () => d<EffectDefinition[]>(http.get("/effects/catalog")),
+
+  listVersions: (pid: string) => d<ProjectVersion[]>(http.get(`/projects/${pid}/versions`)),
+  saveVersion: (pid: string) => d<ProjectVersion>(http.post(`/projects/${pid}/versions`, {})),
+};

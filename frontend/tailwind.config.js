@@ -14,7 +14,27 @@ module.exports = {
         md: 'calc(var(--radius) - 2px)',
         sm: 'calc(var(--radius) - 4px)'
       },
+      fontFamily: {
+        ui: ['"IBM Plex Sans"', 'system-ui', 'sans-serif'],
+        mono: ['"IBM Plex Mono"', 'ui-monospace', 'monospace'],
+      },
       colors: {
+        gs: {
+          bg: '#17191C',
+          panel: '#22262B',
+          raised: '#292E34',
+          hover: '#30363D',
+          line: '#30363D',
+          text: '#D6D9DE',
+          muted: '#A0A7B0',
+          faint: '#6E7681',
+          sage: '#B7C7B0',
+          sagedim: '#7F8E7A',
+          teal: '#5E9A94',
+          tealdeep: '#2B4A48',
+          warn: '#C98A4B',
+          err: '#C2615A',
+        },
         background: 'hsl(var(--background))',
         foreground: 'hsl(var(--foreground))',
         card: {

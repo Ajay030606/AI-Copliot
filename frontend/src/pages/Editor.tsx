@@ -1,0 +1,199 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
+import { Link, useParams } from "react-router-dom";
+import AssistantPanel from "@/components/editor/AssistantPanel";
+import EditorToolbar from "@/components/editor/EditorToolbar";
+import EffectsPanel from "@/components/editor/EffectsPanel";
+import Inspector from "@/components/editor/Inspector";
+import MediaPanel from "@/components/editor/MediaPanel";
+import PreviewMonitor, { PreviewHandle } from "@/components/editor/PreviewMonitor";
+import Timeline, { acceptsMedia } from "@/components/editor/Timeline";
+import { useEditorData } from "@/components/editor/useEditorData";
+import { LAST_PROJECT_KEY } from "@/components/layout/AppShell";
+import type { Clip, Media } from "@/lib/types";
+
+interface PreviewState {
+  mediaId: string | null;
+  mode: "source" | "timeline" | null;
+  offsetMs: number;
+  title: string | null;
+  seek: { sec: number; nonce: number } | null;
+}
+
+function PanelHeader({ tabs, active, onChange }: { tabs: { id: string; label: string }[]; active: string; onChange: (id: string) => void }) {
+  return (
+    <div className="flex h-[31px] shrink-0 items-end gap-1 border-b border-gs-line px-2">
+      {tabs.map((t) => (
+        <button key={t.id} data-testid={`panel-tab-${t.id}`} className="gs-tab" data-active={active === t.id} onClick={() => onChange(t.id)}>{t.label}</button>
+      ))}
+    </div>
+  );
+}
+
+const Handle = ({ dir }: { dir: "h" | "v" }) => <PanelResizeHandle className={`gs-resize-handle ${dir === "h" ? "w-[3px]" : "h-[3px]"}`} />;
+
+export default function Editor() {
+  const { projectId = "" } = useParams();
+  const data = useEditorData(projectId);
+  const { project, media, timeline, commands, versions, uploads } = data;
+  const [leftTab, setLeftTab] = useState("media");
+  const [selectedClip, setSelectedClip] = useState<Clip | null>(null);
+  const [selectedMedia, setSelectedMedia] = useState<Media | null>(null);
+  const [playheadMs, setPlayheadMs] = useState(0);
+  const [preview, setPreview] = useState<PreviewState>({ mediaId: null, mode: null, offsetMs: 0, title: null, seek: null });
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const previewRef = useRef<PreviewHandle>(null);
+
+  useEffect(() => { localStorage.setItem(LAST_PROJECT_KEY, projectId); }, [projectId]);
+
+  useEffect(() => {
+    if (!preview.mediaId) { setPreviewSrc(null); return; }
+    let alive = true;
+    data.streamUrl(preview.mediaId).then((u) => alive && setPreviewSrc(u)).catch(() => alive && setPreviewSrc(null));
+    return () => { alive = false; };
+  }, [preview.mediaId, data]);
+
+  const clipTrack = useMemo(
+    () => (selectedClip && timeline ? timeline.tracks.find((t) => t.id === selectedClip.trackId) ?? null : null),
+    [selectedClip, timeline],
+  );
+
+  useEffect(() => {
+    if (selectedClip && timeline && !timeline.tracks.some((t) => t.clips.some((c) => c.id === selectedClip.id))) setSelectedClip(null);
+  }, [timeline, selectedClip]);
+
+  const loadTimelineAt = useCallback((ms: number) => {
+    setPlayheadMs(ms);
+    if (!timeline) return;
+    const hit = timeline.tracks
+      .filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted)
+      .flatMap((t) => t.clips)
+      .find((c) => ms >= c.startMs && ms < c.startMs + c.durationMs);
+    if (!hit || !hit.videoId) {
+      setPreview({ mediaId: null, mode: "timeline", offsetMs: ms, title: "Gap — no clip at playhead", seek: null });
+      return;
+    }
+    const offsetMs = hit.startMs - hit.sourceInMs;
+    setPreview({ mediaId: hit.videoId, mode: "timeline", offsetMs, title: hit.videoName, seek: { sec: (ms - offsetMs) / 1000, nonce: Date.now() } });
+  }, [timeline]);
+
+  const selectMedia = (m: Media) => {
+    setSelectedMedia(m);
+    setSelectedClip(null);
+    setPreview({ mediaId: m.id, mode: "source", offsetMs: 0, title: m.originalFilename, seek: { sec: 0, nonce: Date.now() } });
+  };
+
+  const selectClip = (c: Clip | null) => {
+    setSelectedClip(c);
+    if (c) loadTimelineAt(playheadMs >= c.startMs && playheadMs < c.startMs + c.durationMs ? playheadMs : c.startMs);
+  };
+
+  const addToTimeline = (m: Media) => {
+    const track = timeline?.tracks.find((t) => t.name === (m.contentType.startsWith("audio/") ? "A1" : "V1"));
+    if (track && acceptsMedia(track, m)) data.addClip(track.id, m.id);
+  };
+
+  const save = useCallback(async () => {
+    setSaving(true);
+    await data.saveVersion();
+    setSaving(false);
+  }, [data]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
+      else if (e.code === "Space") { e.preventDefault(); previewRef.current?.toggle(); }
+      else if ((e.key === "Delete" || e.key === "Backspace") && selectedClip) { e.preventDefault(); data.deleteClip(selectedClip.id); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [save, selectedClip, data]);
+
+  if (data.notFound) {
+    return (
+      <div data-testid="editor-not-found" className="flex h-full flex-col items-center justify-center gap-2">
+        <span className="text-[13px] text-gs-text">Project not found</span>
+        <Link to="/" className="text-[12px] text-gs-sage hover:underline">Back to projects</Link>
+      </div>
+    );
+  }
+  if (!project || !timeline) return <div className="gs-boot" data-testid="editor-loading">Loading project…</div>;
+
+  return (
+    <div data-testid="editor-page" className="flex h-full flex-col">
+      <EditorToolbar project={project} latestVersion={versions[0]} saving={saving} onSave={save} />
+      <PanelGroup direction="vertical" className="min-h-0 flex-1">
+        <Panel defaultSize={60} minSize={30}>
+          <PanelGroup direction="horizontal">
+            <Panel defaultSize={21} minSize={14} className="flex flex-col bg-gs-panel">
+              <PanelHeader tabs={[{ id: "media", label: "Media" }, { id: "effects", label: "Effects" }]} active={leftTab} onChange={setLeftTab} />
+              <div className="min-h-0 flex-1">
+                {leftTab === "media" ? (
+                  <MediaPanel
+                    media={media}
+                    uploads={uploads}
+                    selectedId={selectedMedia?.id ?? null}
+                    streamUrl={data.streamUrl}
+                    onSelect={selectMedia}
+                    onUpload={data.uploadFiles}
+                    onAddToTimeline={addToTimeline}
+                    onDelete={(m) => { if (selectedMedia?.id === m.id) setSelectedMedia(null); if (preview.mediaId === m.id) setPreview((p) => ({ ...p, mediaId: null })); data.deleteMedia(m); }}
+                  />
+                ) : <EffectsPanel />}
+              </div>
+            </Panel>
+            <Handle dir="h" />
+            <Panel defaultSize={53} minSize={30}>
+              <PreviewMonitor
+                ref={previewRef}
+                src={previewSrc}
+                title={preview.title}
+                mode={preview.mode}
+                aspect={project.width / project.height}
+                fps={project.frameRate}
+                seek={preview.seek}
+                offsetMs={preview.offsetMs}
+                onTime={(sec) => { if (preview.mode === "timeline" && preview.mediaId) setPlayheadMs(preview.offsetMs + sec * 1000); }}
+              />
+            </Panel>
+            <Handle dir="h" />
+            <Panel defaultSize={26} minSize={18}>
+              <PanelGroup direction="vertical">
+                <Panel defaultSize={44} minSize={20} className="flex flex-col bg-gs-panel">
+                  <PanelHeader tabs={[{ id: "inspector", label: "Inspector" }]} active="inspector" onChange={() => {}} />
+                  <div className="min-h-0 flex-1">
+                    <Inspector project={project} clip={selectedClip} track={clipTrack} media={selectedMedia} durationMs={timeline.durationMs} onDeleteClip={data.deleteClip} />
+                  </div>
+                </Panel>
+                <Handle dir="v" />
+                <Panel defaultSize={56} minSize={25} className="flex flex-col bg-gs-panel">
+                  <PanelHeader tabs={[{ id: "copilot", label: "AI Copilot" }]} active="copilot" onChange={() => {}} />
+                  <div className="min-h-0 flex-1">
+                    <AssistantPanel commands={commands} onSend={data.sendCommand} />
+                  </div>
+                </Panel>
+              </PanelGroup>
+            </Panel>
+          </PanelGroup>
+        </Panel>
+        <Handle dir="v" />
+        <Panel defaultSize={40} minSize={22}>
+          <Timeline
+            timeline={timeline}
+            media={media}
+            fps={project.frameRate}
+            playheadMs={playheadMs}
+            selectedClipId={selectedClip?.id ?? null}
+            onSeek={loadTimelineAt}
+            onSelectClip={selectClip}
+            onDropMedia={(trackId, mediaId, startMs) => data.addClip(trackId, mediaId, startMs)}
+            onUpdateTrack={data.updateTrack}
+          />
+        </Panel>
+      </PanelGroup>
+    </div>
+  );
+}
