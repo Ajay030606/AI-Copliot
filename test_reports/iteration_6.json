@@ -1,0 +1,29 @@
+{
+  "summary": "Retested the login and create-account bug after the change to bundled PostgreSQL and FFmpeg binaries (no apt at boot), using the public URL. GET /api/health shows database UP (PostgreSQL 15.20, 5 migrations applied), renderEngine UP (FFmpeg 7.0.2-static) and aiEngine CONFIGURED. ps confirms postgres is running from /root/tools/pg/usr/lib/postgresql/15/bin and java from target/video-copilot-backend.jar. Backend: the auth regression suite passes 12/12 in 3.9 s. UI: on /login, a wrong password shows the inline error 'Invalid email or password', and demo@copilot.dev / Demo!2345 lands on the dashboard. The session survives a reload. Opening the 'Copilot demo' project (/projects/65d6ea73-...) loads its media (music.mp3, sample2.mp4, sample.mp4), the timeline and the inspector, and it stays open after a reload. On /register, a new email lands logged in ('TEST_UI User' shown) and survives a reload; registering the same email again shows 'An account with this email already exists'. The only API errors were the expected 401 (wrong password) and 409 (duplicate email). No 502s.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/auth/login", "issue": "Carried over from iteration 5: email-only lockout (5 failures lock the account for 15 minutes) lets anyone lock out demo@copilot.dev. @Email validation also runs before the email is trimmed."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": ["/app/tests/api/test_auth_regression.py", "/app/test_reports/pytest/auth_regression_it6.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "start-postgres.sh uses the bundled binaries with LD_LIBRARY_PATH=PG_LIB, and apt is only a fallback. It provisions the role and database in single-user mode because the bundle has no psql. This is idempotent and fine.",
+    "start-backend.sh only rebuilds the jar when src or pom.xml is newer than it, so a normal boot needs no Maven run.",
+    "In errorMessage(), the 502/503/504 'server is starting up' message only appears when the response has no data.message. This is acceptable."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created test accounts test_<hex>@example.com (pytest, display name TEST_User) and test_ui_b61763cd@example.com (display name TEST_UI User). There is no user-delete endpoint, so they were not removed. Demo projects were not modified; they were only opened.",
+  "test_credentials": "demo@copilot.dev / Demo!2345 works",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run the regression with: cd /app/tests/api && python -m pytest -q test_auth_regression.py -p no:cacheprovider -p no:xdist. Register testids: register-name-input (not display-name), register-email-input, register-password-input, register-submit-button, register-error. The demo account has several projects. Open 'Copilot demo' by filtering its row for the [data-testid^=project-open-button-] button, because .first opens the 'Random' project. I did not repeat the pod-restart simulation; the main agent already did that.",
+  "rca of the issue": "The failures were environmental. After each pod restart the apt-installed PostgreSQL and FFmpeg were gone, and reinstalling them at boot took minutes, so login and register returned 502 in the meantime. Bundling the binaries under /root/tools fixes this: the backend is currently running on them and every auth flow works."
+}
