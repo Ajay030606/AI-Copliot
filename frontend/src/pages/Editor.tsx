@@ -329,7 +329,7 @@ export default function Editor() {
       <AudioBed clips={preview.mode === "timeline" ? audioClips : []} playheadMs={playheadMs} playing={(programPlaying || gapPlaying) && preview.mode === "timeline"} streamUrl={data.streamUrl} />
       <ExportDialog open={exportOpen} onOpenChange={setExportOpen} project={project} timelineMs={timeline.durationMs} jobs={data.exports} live={data.socketOpen} onStart={data.startExport} />
       <PanelGroup direction="vertical" className="min-h-0 flex-1">
-        <Panel defaultSize={60} minSize={30}>
+        <Panel defaultSize={68} minSize={38}>
           <PanelGroup direction="horizontal">
             <Panel defaultSize={21} minSize={14} className="flex flex-col bg-gs-panel">
               <PanelHeader tabs={[{ id: "media", label: "Media" }, { id: "effects", label: "Effects" }, { id: "transcript", label: "Transcript" }]} active={leftTab} onChange={setLeftTab} />
@@ -385,14 +385,14 @@ export default function Editor() {
             <Handle dir="h" />
             <Panel defaultSize={26} minSize={18}>
               <PanelGroup direction="vertical">
-                <Panel defaultSize={44} minSize={20} className="flex flex-col bg-gs-panel">
+                <Panel defaultSize={48} minSize={28} className="flex flex-col bg-gs-panel">
                   <PanelHeader tabs={[{ id: "inspector", label: "Inspector" }]} active="inspector" onChange={() => {}} />
                   <div className="min-h-0 flex-1">
                     <Inspector project={project} clip={selectedClip} track={clipTrack} media={selectedMedia} durationMs={timeline.durationMs} onDeleteClip={data.deleteClip} onEdit={applyEdits} />
                   </div>
                 </Panel>
                 <Handle dir="v" />
-                <Panel defaultSize={56} minSize={25} className="flex flex-col bg-gs-panel">
+                <Panel defaultSize={52} minSize={25} className="flex flex-col bg-gs-panel">
                   <PanelHeader tabs={[{ id: "copilot", label: "AI Copilot" }, { id: "content", label: "Content" }]} active={assistantTab} onChange={setAssistantTab} />
                   <div className="min-h-0 flex-1">
                     <div className={assistantTab === "copilot" ? "h-full" : "hidden"}>
@@ -408,7 +408,7 @@ export default function Editor() {
           </PanelGroup>
         </Panel>
         <Handle dir="v" />
-        <Panel defaultSize={40} minSize={22}>
+        <Panel defaultSize={32} minSize={22}>
           <Timeline
             timeline={timeline}
             media={media}

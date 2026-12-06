@@ -11,6 +11,7 @@ import java.util.UUID;
 
 public interface ExportJobRepository extends JpaRepository<ExportJob, UUID> {
     List<ExportJob> findTop10ByProject_IdOrderByCreatedAtDesc(UUID projectId);
+    List<ExportJob> findByProject_IdOrderByCreatedAtDesc(UUID projectId);
     Optional<ExportJob> findByIdAndProject_Id(UUID id, UUID projectId);
     @Transactional
     @Modifying

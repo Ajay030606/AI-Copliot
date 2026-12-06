@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, errorMessage, eventsSocketUrl, tokenStore } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
 import type { ClipPatch, EditOperation, EditingCommand, ExportJob, HistoryStatus, Media, Project, ProjectVersion, Timeline } from "@/lib/types";
 
 export interface Upload {
@@ -27,7 +27,7 @@ export function useEditorData(projectId: string) {
   const [notFound, setNotFound] = useState(false);
   const [history, setHistory] = useState<HistoryStatus>({ canUndo: false, canRedo: false, undoLabel: null, redoLabel: null });
   const [exportsList, setExports] = useState<ExportJob[]>([]);
-  const [socketOpen, setSocketOpen] = useState(false);
+  const socketOpen = false;
   const streamCache = useRef(new Map<string, Promise<StreamInfo>>());
 
   const reloadTimeline = useCallback(
@@ -38,25 +38,6 @@ export function useEditorData(projectId: string) {
   const upsertExport = useCallback((job: ExportJob) => {
     setExports((list) => [job, ...list.filter((j) => j.id !== job.id)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
   }, []);
-
-  useEffect(() => {
-    let ws: WebSocket | null = null;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let closed = false;
-    const connect = () => {
-      const token = tokenStore.get();
-      if (!token || closed) return;
-      ws = new WebSocket(eventsSocketUrl(token));
-      ws.onopen = () => setSocketOpen(true);
-      ws.onmessage = (ev) => {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === "export" && msg.job.projectId === projectId) upsertExport(msg.job);
-      };
-      ws.onclose = () => { setSocketOpen(false); if (!closed) retry = setTimeout(connect, 3000); };
-    };
-    connect();
-    return () => { closed = true; clearTimeout(retry); ws?.close(); };
-  }, [projectId, upsertExport]);
 
   const running = exportsList.some((j) => j.status === "QUEUED" || j.status === "RUNNING");
   useEffect(() => {

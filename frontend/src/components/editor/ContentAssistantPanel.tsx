@@ -1,5 +1,5 @@
 import { Check, Copy, Instagram, Loader2, RefreshCw, Sparkles, Youtube } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import type { ContentPlatform, ContentTone, GeneratedContent } from "@/lib/types";
@@ -25,6 +25,11 @@ export default function ContentAssistantPanel({ projectId, initialTopic }: Props
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (result && !busy) resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [result, busy]);
 
   const generate = async () => {
     if (!topic.trim() || busy) return;
@@ -78,8 +83,8 @@ export default function ContentAssistantPanel({ projectId, initialTopic }: Props
     : "";
 
   return (
-    <div data-testid="content-assistant-panel" className="flex h-full flex-col bg-gs-panel">
-      <div className="shrink-0 space-y-2.5 border-b border-gs-line px-3 py-3">
+    <div data-testid="content-assistant-panel" className="h-full overflow-y-auto bg-gs-panel">
+      <div className="space-y-2.5 border-b border-gs-line px-3 py-3">
         <div>
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-gs-text"><Sparkles size={13} className="text-gs-sage" /> Social content</div>
           <p className="mt-0.5 text-[10.5px] leading-snug text-gs-faint">Create platform-ready copy from your topic. Nothing here changes the timeline.</p>
@@ -117,7 +122,7 @@ export default function ContentAssistantPanel({ projectId, initialTopic }: Props
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto px-3 py-3">
+      <div className="px-3 py-3">
         {!result && !busy && (
           <div data-testid="content-empty-state" className="flex h-full min-h-[120px] flex-col items-center justify-center px-4 text-center">
             <Sparkles size={20} className="mb-2 text-gs-faint" />
@@ -132,7 +137,7 @@ export default function ContentAssistantPanel({ projectId, initialTopic }: Props
           </div>
         )}
         {result && !busy && (
-          <div data-testid="content-results" className="gs-fade-in space-y-3 pb-2">
+          <div ref={resultsRef} data-testid="content-results" className="gs-fade-in scroll-mt-3 space-y-3 pb-2">
             <div className="flex items-center justify-between">
               <span className="gs-label">Generated options</span>
               <button data-testid="content-copy-all" type="button" onClick={() => copy(allText, "all")} className="gs-btn h-[23px] px-2 text-[10.5px]">
