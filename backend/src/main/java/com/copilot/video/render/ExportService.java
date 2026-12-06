@@ -90,10 +90,16 @@ public class ExportService {
             throw new ApiException(HttpStatus.CONFLICT, "An export is already running for this project");
         }
         Path out = Path.of(props.render().exportsDir(), job.getOutputKey());
+        Path titleFile;
+        try {
+            titleFile = AssTitleFile.write(tl, p.getWidth(), p.getHeight(), out);
+        } catch (Exception e) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Could not prepare titles for export");
+        }
         List<String> cmd = RenderPlan.build(ffmpeg.ffmpeg(), tl, p.getWidth(), p.getHeight(), p.getFrameRate(),
-                sources::get, assets, out);
+                sources::get, assets, titleFile, ffmpeg.titleFont().getParent(), out);
         UUID jobId = job.getId();
-        Runnable task = () -> run(jobId, userId, cmd, out, tl.durationMs());
+        Runnable task = () -> run(jobId, userId, cmd, out, titleFile, tl.durationMs());
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
                 new org.springframework.transaction.support.TransactionSynchronization() {
                     @Override
@@ -118,7 +124,7 @@ public class ExportService {
         return Path.of(props.render().exportsDir(), job.getOutputKey());
     }
 
-    private void run(UUID jobId, UUID userId, List<String> cmd, Path out, long durationMs) {
+    private void run(UUID jobId, UUID userId, List<String> cmd, Path out, Path titleFile, long durationMs) {
         update(jobId, userId, j -> { j.setStatus(ExportJob.Status.RUNNING); j.setProgress(0); });
         Path errLog = out.resolveSibling(out.getFileName() + ".log");
         try {
@@ -144,6 +150,8 @@ public class ExportService {
             log.warn("Export {} failed: {}", jobId, e.getMessage());
             String msg = e.getMessage() == null ? "Render failed" : e.getMessage();
             update(jobId, userId, j -> { j.setStatus(ExportJob.Status.FAILED); j.setError(msg); });
+        } finally {
+            if (titleFile != null) try { Files.deleteIfExists(titleFile); } catch (Exception ignored) { }
         }
     }
 

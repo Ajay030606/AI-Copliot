@@ -70,6 +70,15 @@ public class ExportController {
         return asset(ffmpeg.smokeAsset(), variant, "Smoke asset");
     }
 
+    @GetMapping("/assets/title-font")
+    public ResponseEntity<Resource> titleFont() {
+        Path file = ffmpeg.titleFont();
+        if (!Files.exists(file)) throw ApiException.notFound("Title font");
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("font/ttf"))
+                .header(HttpHeaders.CACHE_CONTROL, "public, max-age=604800, immutable")
+                .body(new FileSystemResource(file));
+    }
+
     private ResponseEntity<Resource> asset(Path full, String variant, String name) {
         Path file = "preview".equals(variant) && Files.exists(ffmpeg.previewOf(full)) ? ffmpeg.previewOf(full) : full;
         if (!Files.exists(file)) throw ApiException.notFound(name);

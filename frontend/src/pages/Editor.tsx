@@ -79,12 +79,34 @@ export default function Editor() {
   }, [preview.mediaId, resolve]);
   const programSrc = preview.mediaId ? resolvedSrc.current.get(preview.mediaId) ?? previewSrc : null;
 
+  const visualClips = useMemo(() => (timeline ? timeline.tracks.filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted)
+    .flatMap((t) => t.clips).filter((c) => c.videoId).sort((a, b) => a.startMs - b.startMs) : []), [timeline]);
   const programClip = useMemo(() => {
     if (!timeline) return null;
     return timeline.tracks.filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted).flatMap((t) => t.clips)
       .find((c) => c.videoId && playheadMs >= c.startMs && playheadMs < c.startMs + c.durationMs) ?? null;
   }, [timeline, playheadMs]);
   const look = useMemo(() => (timeline ? programLook(timeline, playheadMs, programClip) : null), [timeline, playheadMs, programClip]);
+  const dissolveFrom = useMemo(() => {
+    const e = programClip?.effects.find((fx) => fx.type === "transition.dissolve");
+    const durationMs = Number(e?.params.duration ?? 0) * 1000;
+    if (!e || !durationMs || playheadMs >= (programClip?.startMs ?? 0) + durationMs) return null;
+    const from = visualClips.find((c) => c.id === e.params.fromClipId);
+    return from?.videoId ? { clip: from, durationMs } : null;
+  }, [programClip, playheadMs, visualClips]);
+  const [dissolveSrc, setDissolveSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (!dissolveFrom?.clip.videoId) { setDissolveSrc(null); return; }
+    const cached = resolvedSrc.current.get(dissolveFrom.clip.videoId);
+    if (cached) { setDissolveSrc(cached); return; }
+    resolve(dissolveFrom.clip.videoId).then((url) => alive && setDissolveSrc(url)).catch(() => alive && setDissolveSrc(null));
+    return () => { alive = false; };
+  }, [dissolveFrom?.clip.videoId, resolve]);
+  const dissolveBackdrop = dissolveFrom && dissolveSrc ? {
+    src: dissolveSrc,
+    sec: (dissolveFrom.clip.sourceInMs + Math.max(0, dissolveFrom.clip.durationMs - 40) * (dissolveFrom.clip.speed || 1)) / 1000,
+  } : null;
   const audioClips = useMemo(() => (timeline ? timeline.tracks.filter((t) => t.type === "AUDIO" && !t.muted).flatMap((t) => t.clips)
     .filter((c) => c.videoId && playheadMs >= c.startMs && playheadMs < c.startMs + c.durationMs) : []), [timeline, playheadMs]);
 
@@ -138,8 +160,6 @@ export default function Editor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeline]);
 
-  const visualClips = useMemo(() => (timeline ? timeline.tracks.filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted)
-    .flatMap((t) => t.clips).filter((c) => c.videoId).sort((a, b) => a.startMs - b.startMs) : []), [timeline]);
   const overlayKinds = useMemo(() => Array.from(new Set((timeline?.tracks ?? []).flatMap((t) => t.clips)
     .map((c) => c.effectType).filter((t): t is string => t === "overlay.fire" || t === "overlay.smoke").map((t) => t.split(".")[1]))), [timeline]);
 
@@ -345,6 +365,7 @@ export default function Editor() {
                 overlayKinds={overlayKinds}
                 gapPlaying={gapPlaying}
                 atEnd={!!preview.hold}
+                dissolveBackdrop={dissolveBackdrop}
                 onTime={(sec, playing) => {
                   if (preview.mode !== "timeline" || !preview.mediaId || preview.hold) return;
                   const ms = preview.clipStartMs + (sec * 1000 - preview.sourceInMs) / preview.speed;
@@ -388,6 +409,7 @@ export default function Editor() {
             onUpdateClip={data.updateClip}
             onSplit={splitAtPlayhead}
             onDeleteSelected={() => selectedClip && data.deleteClip(selectedClip.id)}
+            playing={programPlaying || gapPlaying}
           />
         </Panel>
       </PanelGroup>

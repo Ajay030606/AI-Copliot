@@ -87,9 +87,9 @@ export default function ExportDialog({ open, onOpenChange, project, timelineMs, 
       <div className="mt-1.5 text-right text-[10.5px] text-gs-faint" data-testid="export-live-indicator">{live ? "Live progress connected" : "Live channel offline · polling"}</div>
       <details data-testid="export-coverage" className="mt-3 rounded-[4px] border border-gs-line bg-gs-bg px-3 py-2 text-[11px] text-gs-muted">
         <summary className="flex cursor-pointer items-center gap-1.5 text-[11.5px] text-gs-text"><Film size={12} className="text-gs-sage" /> What the render includes</summary>
-        <p className="mt-1.5 leading-relaxed">Trims, splits, clip order and gaps · speed · clip volume and muted tracks · fade in/out · fire and smoke overlays
+        <p className="mt-1.5 leading-relaxed">Trims, splits, clip order and gaps · speed · clip volume and muted tracks · fade in/out · true cross dissolve · titles (font, colour, size, position) · fire and smoke overlays
           (opacity, position) · glitch (clip, V3 range, transition) · black &amp; white · blur · brightness/contrast/saturation · background music with fades.</p>
-        <p className="mt-1 leading-relaxed text-gs-faint">Not rendered yet: text titles, glow, reverse. Cross dissolve renders as a dip from black.</p>
+        <p className="mt-1 leading-relaxed text-gs-faint">Not rendered yet: glow and reverse.</p>
       </details>
       <div className="mt-3 max-h-[min(60vh,560px)] space-y-2 overflow-auto">
         {jobs.map((j) => <JobRow key={j.id} job={j} projectId={project.id} />)}

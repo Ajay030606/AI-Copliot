@@ -32,6 +32,7 @@ interface Props {
   /** Overlay kinds present anywhere on the timeline: one looping element per kind stays mounted and is reused. */
   overlayKinds?: string[];
   gapPlaying?: boolean;
+  dissolveBackdrop?: { src: string; sec: number } | null;
 }
 
 const OVERLAY_SRC: Record<string, string> = { fire: FIRE_PREVIEW_URL, smoke: SMOKE_PREVIEW_URL };
@@ -47,11 +48,24 @@ const OverlayPool = memo(function OverlayPool({ kinds, overlays }: { kinds: stri
 
 function PooledOverlay({ kind, layer }: { kind: string; layer: OverlayLayer | null }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const remembered = useRef<OverlayLayer | null>(layer);
+  const [, settled] = useState(0);
   const active = layer != null;
+  if (layer) remembered.current = layer;
+  const shown = layer ?? remembered.current;
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
-    if (active) { if (v.paused) v.play().catch(() => {}); } else if (!v.paused) v.pause();
+    if (active) {
+      if (v.paused) v.play().catch(() => {});
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (!v.paused) v.pause();
+      remembered.current = null;
+      settled((n) => n + 1);
+    }, 240);
+    return () => window.clearTimeout(timer);
   }, [active]);
   return (
     <video
@@ -64,11 +78,22 @@ function PooledOverlay({ kind, layer }: { kind: string; layer: OverlayLayer | nu
       playsInline
       preload="auto"
       className="pointer-events-none absolute object-cover mix-blend-screen"
-      style={{ ...(layer ? overlayBox(layer) : { inset: 0, width: "100%", height: "100%" }), opacity: layer?.opacity ?? 0,
-        visibility: active ? "visible" : "hidden", transition: "opacity 120ms linear", willChange: "opacity", transform: "translateZ(0)" }}
+      style={{ ...(shown ? overlayBox(shown) : { inset: 0, width: "100%", height: "100%" }), opacity: active ? layer?.opacity ?? 0 : 0,
+        visibility: shown ? "visible" : "hidden", transition: "opacity 220ms ease-in-out", willChange: "opacity", transform: "translateZ(0)" }}
     />
   );
 }
+
+const DissolveBackdrop = memo(function DissolveBackdrop({ src, sec }: { src: string; sec: number }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    const hold = () => { v.currentTime = Math.max(0, sec); v.pause(); };
+    if (v.readyState >= 1) hold(); else v.addEventListener("loadedmetadata", hold, { once: true });
+  }, [src, sec]);
+  return <video ref={ref} data-testid="preview-dissolve-backdrop" src={src} muted playsInline preload="auto" className="pointer-events-none absolute inset-0 h-full w-full object-contain" />;
+});
 
 function useFit(aspect: number) {
   const ref = useRef<HTMLDivElement>(null);
@@ -87,7 +112,7 @@ function useFit(aspect: number) {
   return { ref, size };
 }
 
-const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, look: lookProp, programMs, playheadMs, onProgramSeek, onPlayGap, onTime, onPlayingChange, boundarySec, onBoundary, preloadSrc, overlayKinds, gapPlaying, atEnd }, handle) {
+const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, look: lookProp, programMs, playheadMs, onProgramSeek, onPlayGap, onTime, onPlayingChange, boundarySec, onBoundary, preloadSrc, overlayKinds, gapPlaying, atEnd, dissolveBackdrop }, handle) {
   const look = mode === "timeline" && lookProp ? lookProp : EMPTY_LOOK;
   const video = useRef<HTMLVideoElement>(null);
   const { ref, size } = useFit(aspect);
@@ -96,6 +121,8 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const playIntent = useRef(false);
+  const onTimeRef = useRef(onTime);
+  onTimeRef.current = onTime;
   const timelineMode = mode === "timeline";
   const frameScale = size.w > 0 ? (size.w - 24) / 1920 : 0.3;
 
@@ -110,10 +137,12 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
   useEffect(() => {
     if (!playing || !timelineMode) return;
     let raf = 0;
-    const tick = () => {
+    let lastReport = 0;
+    const tick = (now: number) => {
       const v = video.current;
       const b = boundaryRef.current;
       if (v && b.sec != null && !b.fired && v.currentTime >= b.sec - 0.03) { b.fired = true; b.cb?.(); }
+      if (v && now - lastReport >= 33) { lastReport = now; onTimeRef.current(v.currentTime, playIntent.current); }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -174,24 +203,27 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
       <div ref={ref} className="relative flex min-h-0 flex-1 items-center justify-center bg-gs-bg p-3">
         <div className={`relative overflow-hidden bg-black transition-shadow duration-300 ${playing || gapPlaying ? "shadow-[0_0_0_1px_#5f6b5c,0_8px_40px_-12px_rgba(183,199,176,0.35)]" : "shadow-[0_0_0_1px_#30363D]"}`} style={{ width: size.w - 24, height: size.h - 24 }}>
           {src ? (
-            <video
-              ref={video}
-              data-testid="preview-video"
-              src={src}
-              muted={muted || look.volume <= 0}
-              playsInline
-              preload="auto"
-              data-filter={filter || "none"}
-              data-glitch={look.glitch > 0 ? "on" : "off"}
-              className={`h-full w-full object-contain will-change-transform ${look.glitch > 0 ? "gs-glitch" : ""}`}
-              style={{ filter: filter || undefined, opacity: look.opacity, ["--gs-glitch" as string]: look.glitch }}
-              onPlay={() => { setPlaying(true); playIntent.current = true; }}
-              onPause={(e) => { setPlaying(false); if (!e.currentTarget.ended) playIntent.current = false; }}
-              onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-              onTimeUpdate={(e) => { setCurrent(e.currentTarget.currentTime); onTime(e.currentTarget.currentTime, playIntent.current); }}
-              onEnded={onEnded}
-              onClick={toggle}
-            />
+            <>
+              {dissolveBackdrop && <DissolveBackdrop src={dissolveBackdrop.src} sec={dissolveBackdrop.sec} />}
+              <video
+                ref={video}
+                data-testid="preview-video"
+                src={src}
+                muted={muted || look.volume <= 0}
+                playsInline
+                preload="auto"
+                data-filter={filter || "none"}
+                data-glitch={look.glitch > 0 ? "on" : "off"}
+                className={`gs-program-video relative h-full w-full object-contain will-change-transform ${look.glitch > 0 ? "gs-glitch" : ""}`}
+                style={{ filter: filter || undefined, opacity: look.opacity, ["--gs-glitch" as string]: look.glitch }}
+                onPlay={() => { setPlaying(true); playIntent.current = true; }}
+                onPause={(e) => { setPlaying(false); if (!e.currentTarget.ended) playIntent.current = false; }}
+                onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+                onTimeUpdate={(e) => { setCurrent(e.currentTarget.currentTime); if (!timelineMode) onTimeRef.current(e.currentTarget.currentTime, playIntent.current); }}
+                onEnded={onEnded}
+                onClick={toggle}
+              />
+            </>
           ) : hasLayers ? null : (
             <div data-testid="preview-empty" className="flex h-full w-full flex-col items-center justify-center gap-1 text-center">
               <span className="text-[12.5px] text-gs-muted">Nothing to preview</span>
@@ -206,7 +238,7 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
           {preloadSrc && preloadSrc !== src && <video data-testid="preview-preload" src={preloadSrc} preload="auto" muted playsInline className="hidden" />}
           {look.texts.map((t) => (
             <div key={t.id} data-testid="preview-text-overlay" className="pointer-events-none absolute px-[4%] font-semibold leading-tight tracking-wide"
-              style={{ ...textBox(t.position), color: t.color, opacity: t.opacity, fontSize: Math.max(8, t.fontSize * frameScale), textShadow: "0 2px 8px rgba(0,0,0,0.55)" }}>
+              style={{ ...textBox(t.position), color: t.color, opacity: t.opacity, fontFamily: "'Copilot Title', sans-serif", fontSize: Math.max(8, t.fontSize * frameScale), textShadow: "0 2px 8px rgba(0,0,0,0.55)", transition: "opacity 180ms ease-in-out" }}>
               {t.text}
             </div>
           ))}

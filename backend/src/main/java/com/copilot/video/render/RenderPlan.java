@@ -19,9 +19,10 @@ import java.util.function.Predicate;
  *
  * Video keeps the sub-frame seek offset (setpts=PTS/speed, not PTS-STARTPTS) so cuts stay frame-accurate with the audio.
  * Rendered: trims, splits, order, gaps, speed (video + atempo audio), clip volume, muted tracks, fade in/out,
- * cross dissolve (as a dip-from-black on the incoming clip, like the preview), glitch (clip, V3 range, transition),
+ * cross dissolve (incoming clip over a held outgoing frame), glitch (clip, V3 range, transition),
  * black-and-white, blur, brightness/contrast/saturation, fire and smoke overlays with opacity + position, audio fades.
- * Not rendered (ignored): text titles, glow, reverse.
+ * Titles are rendered through libass with the same bundled font and layout contract as the preview.
+ * Not rendered (ignored): glow, reverse.
  */
 public final class RenderPlan {
     private RenderPlan() {}
@@ -32,7 +33,8 @@ public final class RenderPlan {
     private static final String BURST = "between(mod(t,1.8),1.12,1.6)";
 
     public static List<String> build(String ffmpeg, TimelineResponse tl, int width, int height, double fps,
-                                     Function<UUID, Source> sources, Map<String, Path> overlayAssets, Path output) {
+                                     Function<UUID, Source> sources, Map<String, Path> overlayAssets,
+                                     Path titleFile, Path fontsDir, Path output) {
         long durMs = Math.max(1000, tl.durationMs());
         String d = sec(durMs);
         String size = width + "x" + height;
@@ -48,6 +50,7 @@ public final class RenderPlan {
                 .filter(t -> (t.type() == TrackType.VIDEO || t.type() == TrackType.OVERLAY) && !t.muted()).toList());
         Collections.reverse(visual);
         Predicate<TrackResponse> audible = t -> !t.muted() && (t.type() == TrackType.AUDIO || t.type() == TrackType.VIDEO);
+        Map<UUID, Double> dissolveOut = outgoingDissolves(tl);
 
         for (TrackResponse t : tl.tracks()) {
             if (t.type() != TrackType.AUDIO || !audible.test(t)) continue;
@@ -73,9 +76,10 @@ public final class RenderPlan {
                         double op = main.params().path("opacity").asDouble(0.85);
                         args.addAll(List.of("-stream_loop", "-1", "-t", sec(c.durationMs()), "-i", asset.toString()));
                         String out = "l" + layer;
+                        double soft = Math.min(0.18, c.durationMs() / 2000.0);
                         fg.append(String.format(Locale.ROOT, "[%d:v]scale=%d:%d,fps=%s,format=gbrp,split[fc%d][fa%d];[fa%d]extractplanes=r[fm%d];"
-                                        + "[fc%d][fm%d]alphamerge,colorchannelmixer=aa=%.3f,setpts=PTS-STARTPTS+%s/TB[v%d];",
-                                input, bw, bh, fps, layer, layer, layer, layer, layer, layer, op, start, layer));
+                                        + "[fc%d][fm%d]alphamerge,colorchannelmixer=aa=%.3f,fade=t=in:st=0:d=%s:alpha=1,fade=t=out:st=%s:d=%s:alpha=1,setpts=PTS-STARTPTS+%s/TB[v%d];",
+                                input, bw, bh, fps, layer, layer, layer, layer, layer, layer, op, num(soft), num(c.durationMs() / 1000.0 - soft), num(soft), start, layer));
                         fg.append(String.format(Locale.ROOT, "[%s][v%d]overlay=x=%d:y=%d:eof_action=pass:enable='between(t,%s,%s)'[%s];",
                                 cur, layer, Math.round(box[0]), Math.round(box[1]), start, end, out));
                         cur = out;
@@ -95,20 +99,32 @@ public final class RenderPlan {
                 if (s == null) continue;
                 addTrimmedInput(args, c, s.path());
                 String out = "l" + layer;
+                double dissolveTail = Math.min(dissolveOut.getOrDefault(c.id(), 0.0), c.durationMs() / 1000.0);
                 StringBuilder chain = new StringBuilder(String.format(Locale.ROOT,
                         "[%d:v]setpts=PTS/%s,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=%s",
                         input, num(c.speed()), width, height, width, height, fps));
                 String f = filters(c.effects(), width, null, c.durationMs());
                 if (!f.isEmpty()) chain.append(',').append(f);
                 chain.append(",format=yuva420p").append(fades(c));
+                // Keep the held outgoing frame opaque. The incoming alpha fade then gives a normalized
+                // (1-t)*outgoing + t*incoming blend instead of attenuating the outgoing contribution twice.
+                if (dissolveTail > 0) chain.append(String.format(Locale.ROOT,
+                        ",tpad=stop_mode=clone:stop_duration=%s", num(dissolveTail)));
                 chain.append(String.format(Locale.ROOT, ",setpts=PTS+%s/TB[v%d];", start, layer));
                 fg.append(chain);
-                fg.append(String.format(Locale.ROOT, "[%s][v%d]overlay=eof_action=pass:enable='between(t,%s,%s)'[%s];", cur, layer, start, end, out));
+                String renderEnd = dissolveTail > 0 ? sec(c.startMs() + c.durationMs() + Math.round(dissolveTail * 1000)) : end;
+                fg.append(String.format(Locale.ROOT, "[%s][v%d]overlay=eof_action=pass:enable='between(t,%s,%s)'[%s];", cur, layer, start, renderEnd, out));
                 if (t.type() == TrackType.VIDEO && s.hasAudio() && c.volume() > 0) audio.add(audioChain(fg, input, c, audio.size()));
                 cur = out;
                 input++;
                 layer++;
             }
+        }
+        if (titleFile != null) {
+            String titled = "titles";
+            fg.append("[").append(cur).append("]ass=filename='").append(filterPath(titleFile)).append("':fontsdir='")
+                    .append(filterPath(fontsDir)).append("'[").append(titled).append("];");
+            cur = titled;
         }
         fg.append("[").append(cur).append("]format=yuv420p[vout];");
         if (audio.isEmpty()) {
@@ -159,7 +175,7 @@ public final class RenderPlan {
                 shift, shift, Math.max(1, shift / 3), when, noise, when);
     }
 
-    /** Alpha fades (the layer below — black or lower tracks — shows through). Dissolve renders as a dip from black. */
+    /** Alpha fades. A dissolve fades the incoming clip over the held outgoing frame prepared above. */
     private static String fades(ClipResponse c) {
         StringBuilder sb = new StringBuilder();
         double clip = c.durationMs() / 1000.0;
@@ -229,5 +245,22 @@ public final class RenderPlan {
 
     private static String sec(long ms) {
         return String.format(Locale.ROOT, "%.3f", ms / 1000.0);
+    }
+
+    private static Map<UUID, Double> outgoingDissolves(TimelineResponse tl) {
+        Map<UUID, Double> result = new HashMap<>();
+        tl.tracks().stream().flatMap(t -> t.clips().stream()).forEach(c -> c.effects().stream()
+                .filter(e -> EffectNames.DISSOLVE.equals(e.type()) && e.params().hasNonNull("fromClipId"))
+                .forEach(e -> {
+                    try {
+                        UUID from = UUID.fromString(e.params().path("fromClipId").asText());
+                        result.put(from, Math.max(result.getOrDefault(from, 0.0), e.params().path("duration").asDouble(1)));
+                    } catch (IllegalArgumentException ignored) { }
+                }));
+        return result;
+    }
+
+    private static String filterPath(Path path) {
+        return path.toAbsolutePath().toString().replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'");
     }
 }

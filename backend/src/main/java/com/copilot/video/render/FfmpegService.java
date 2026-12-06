@@ -5,12 +5,14 @@ import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.core.io.ClassPathResource;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -33,6 +35,11 @@ public class FfmpegService {
     void init() throws Exception {
         Files.createDirectories(Path.of(props.render().assetsDir()));
         Files.createDirectories(Path.of(props.render().exportsDir()));
+        if (!Files.exists(titleFont())) {
+            try (var in = new ClassPathResource("fonts/DejaVuSans-Bold.ttf").getInputStream()) {
+                Files.copy(in, titleFont(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
         version = run(List.of(props.render().ffmpegPath(), "-hide_banner", "-version"), 15).lines().findFirst()
                 .map(l -> l.replace("ffmpeg version ", "").split(" ")[0]).orElse(null);
         if (version != null && !Files.exists(fireAsset())) {
@@ -85,6 +92,10 @@ public class FfmpegService {
 
     public Path smokeAsset() {
         return Path.of(props.render().assetsDir(), "smoke.mp4");
+    }
+
+    public Path titleFont() {
+        return Path.of(props.render().assetsDir(), "title-font.ttf");
     }
 
     public boolean hasAudio(Path file) {

@@ -22,6 +22,7 @@ interface Props {
   onUpdateClip: (clipId: string, patch: ClipPatch) => Promise<void>;
   onSplit: () => void;
   onDeleteSelected: () => void;
+  playing?: boolean;
 }
 
 interface Ghost { trackId: string; startMs: number; durationMs: number }
@@ -36,7 +37,7 @@ function rulerStep(pxPerSec: number) {
   return [1, 2, 5, 10, 15, 30, 60, 120].find((s) => s * pxPerSec >= 70) ?? 300;
 }
 
-export default function Timeline({ timeline, media, fps, playheadMs, selectedClipId, onSeek, onSelectClip, onDropMedia, onUpdateTrack, onUpdateClip, onSplit, onDeleteSelected }: Props) {
+export default function Timeline({ timeline, media, fps, playheadMs, selectedClipId, onSeek, onSelectClip, onDropMedia, onUpdateTrack, onUpdateClip, onSplit, onDeleteSelected, playing }: Props) {
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const [pxPerSec, setPxPerSec] = useState(40);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -153,7 +154,7 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
             </div>
           ))}
 
-          <div className="pointer-events-none absolute bottom-0 top-0 z-10" style={{ left: HEADER_W + (playheadMs / 1000) * pxPerSec }}>
+          <div className="pointer-events-none absolute bottom-0 top-0 z-10 will-change-transform" style={{ left: HEADER_W, transform: `translate3d(${(playheadMs / 1000) * pxPerSec}px,0,0)`, transition: playing ? "transform 70ms linear" : "none" }}>
             <div data-testid="timeline-playhead" className="absolute bottom-0 top-0 w-px bg-gs-sage shadow-[0_0_6px_1px_rgba(183,199,176,0.55)]" />
             <div className="absolute -left-[5px] top-[18px] h-0 w-0 border-x-[5px] border-t-[7px] border-x-transparent border-t-gs-sage" />
           </div>

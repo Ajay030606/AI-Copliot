@@ -190,3 +190,7 @@ select.gs-input option { background: #22262b; color: #d6d9de; }
 /* Live program indicator */
 @keyframes gs-live-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
 .gs-live-dot { animation: gs-live-pulse 1.2s ease-in-out infinite; }
+
+.gs-program-video {
+  transition: filter 180ms ease-out, opacity 180ms linear;
+}

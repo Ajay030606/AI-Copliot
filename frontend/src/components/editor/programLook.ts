@@ -38,6 +38,13 @@ export function edgeGain(c: Clip, ms: number, inType: string, outType: string) {
   return g;
 }
 
+/** Short default envelope keeps generated overlays and titles from snapping on/off. */
+function softEdge(c: Clip, ms: number, durationMs = 180) {
+  const fromStart = ms - c.startMs;
+  const toEnd = c.startMs + c.durationMs - ms;
+  return Math.max(0, Math.min(1, fromStart / durationMs, toEnd / durationMs));
+}
+
 function applyFilter(look: ProgramLook, e: ClipEffect) {
   const strength = num(e.params.opacity, 1);
   const i = num(e.params.intensity, 0.5) * strength;
@@ -63,7 +70,7 @@ export function programLook(timeline: Timeline, ms: number, video: Clip | null):
     look.opacity = edgeGain(video, ms, "transition.fade_in", "transition.fade_out");
     const t = ms - video.startMs;
     const dis = find(video, "transition.dissolve");
-    if (dis) { const d = num(dis.params.duration, 1) * 1000; if (t < d) look.opacity = Math.min(look.opacity, 0.35 + 0.65 * (t / d)); }
+    if (dis) { const d = num(dis.params.duration, 1) * 1000; if (t < d) look.opacity = Math.min(look.opacity, Math.max(0, t / d)); }
     const gt = find(video, "transition.glitch");
     if (gt && t < num(gt.params.duration, 1) * 1000) look.glitch = Math.max(look.glitch, 0.9);
     // outgoing side of a dissolve / glitch cut into the next clip
@@ -71,7 +78,6 @@ export function programLook(timeline: Timeline, ms: number, video: Clip | null):
     all.forEach((n) => n.effects.forEach((e) => {
       if (e.params.fromClipId !== video.id) return;
       const d = num(e.params.duration, 1) * 1000;
-      if (left < d / 2 && e.type === "transition.dissolve") look.opacity = Math.min(look.opacity, 0.35 + 0.65 * (left / (d / 2)));
       if (left < d / 2 && e.type === "transition.glitch") look.glitch = Math.max(look.glitch, 0.9);
     }));
     look.volume = video.volume * edgeGain(video, ms, "audio.fade_in", "audio.fade_out");
@@ -86,9 +92,9 @@ export function programLook(timeline: Timeline, ms: number, video: Clip | null):
       if (!main) continue;
       if (track.type === "TEXT" && main.type === "text.title") {
         look.texts.push({ id: c.id, text: String(main.params.text ?? ""), color: String(main.params.color ?? "#ffffff"), fontSize: num(main.params.fontSize, 64),
-          position: String(main.params.position ?? "center"), opacity: num(main.params.opacity, 1) * edgeGain(c, ms, "transition.fade_in", "transition.fade_out") });
+          position: String(main.params.position ?? "center"), opacity: num(main.params.opacity, 1) * softEdge(c, ms) * edgeGain(c, ms, "transition.fade_in", "transition.fade_out") });
       } else if (main.type === "overlay.fire" || main.type === "overlay.smoke") {
-        look.overlays.push({ id: c.id, kind: main.kind, opacity: num(main.params.opacity, 0.85) * edgeGain(c, ms, "transition.fade_in", "transition.fade_out"),
+        look.overlays.push({ id: c.id, kind: main.kind, opacity: num(main.params.opacity, 0.85) * softEdge(c, ms) * edgeGain(c, ms, "transition.fade_in", "transition.fade_out"),
           position: String(main.params.position ?? "full"), x: main.params.x, y: main.params.y, scale: main.params.scale });
       } else {
         applyFilter(look, main);

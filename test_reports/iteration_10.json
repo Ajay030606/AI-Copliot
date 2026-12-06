@@ -1,0 +1,69 @@
+{
+  "summary": "Public-URL API/render and browser review completed. Pytest: 10 passed, 1 failed. Font endpoint, four exported title positions/green colour/timing, export auth/empty/gap cases, UI title edits and persistence, continuous playback across the cut, end hold, export preview and MP4 download pass. Three requirement defects remain: exported dissolve darkens, exported title geometry differs from preview, and overlay fade-outs are invisible. Frontend tsc --noEmit and backend mvn -q -B -o test pass. No product code changed; no mocked integrations.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/projects/{projectId}/exports",
+        "issue": "Dissolve contains both clips but is not a normalized cross dissolve. Red->blue at t=3.50s yields RGB (62,0,125), rather than approximately (126,0,126). Outgoing held video is faded to alpha 0.5 over black, then incoming alpha 0.5 is overlaid, so the outgoing contribution is attenuated twice: 0.25 outgoing + 0.5 incoming + 0.25 black. The existing mixed-pixel test misses this brightness dip. Browser preview uses an opaque held backdrop and does not match the MP4.",
+        "priority": "HIGH"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "PreviewMonitor.PooledOverlay",
+        "issue": "Fire and smoke fade in smoothly, but disappear instantly on exit. rAF sampling shows fire and smoke both change visibility to hidden while computed opacity is still 0.7; their subsequent 220ms opacity fade runs while hidden. At fire exit monitor timecode was 01:25; smoke exit 05:11. Appearance also follows coarse timeupdate ticks rather than the exact 0.8/1.6 and 4.2/5.2s boundaries.",
+        "selector": "[data-overlay-pool=fire], [data-overlay-pool=smoke]",
+        "priority": "MEDIUM"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "Titles preview/export parity",
+        "issue": "Same TEST TITLE, bundled font, fontSize=96 and #00ff00 is about 100px wide in preview normalized to 320x180, versus 80-83px in exported frames (roughly 20% narrower/smaller). Top preview bbox ~109,16..209,28 vs export 120,16..199,24. Lower-third preview bbox ~32,134..132,146 vs export 20,138..101,147: export is also substantially farther left. All four presets and green colour exist, but geometry does not match. Browser font is loaded; this is not a missing-font/network issue.",
+        "affected_selectors": ["[data-testid=preview-text-overlay]", "[data-testid=inspector-text-size]", "[data-testid=inspector-text-position]"]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_transition_titles.py",
+    "/app/tests/api/test_export_api.py",
+    "/app/test_reports/pytest/transition_titles.xml",
+    "/app/tests/ui_transition_title_review.py",
+    "/app/tests/cleanup_transition_title_review.py"
+  ],
+  "action_items": [
+    "Keep the held outgoing frame opaque during the incoming dissolve (or use a normalized blend); assert midpoint against a 50/50 reference, not merely non-black pixels.",
+    "Calibrate ASS font sizing/letter spacing against browser glyph dimensions; reconcile preview px-[4%] padding with ASS lower-third margins.",
+    "Keep pooled overlays visible through fade-out, and begin the envelope before the clip out-point; consider using a media-frame clock for precise effect boundaries.",
+    "Retest the three defects; optionally align title fades/shadows between browser and ASS."
+  ],
+  "critical_code_review_comments": [
+    "RenderPlan.java lines 109-111 add outgoing fade alpha over the black base; incoming fade lines 184 compounds it. This produces (1-t)^2*A + t*B instead of (1-t)*A + t*B.",
+    "PreviewMonitor.tsx line 69 sets visibility:hidden immediately when layer becomes null, defeating exit opacity animation. programLook also removes the layer outright at the boundary.",
+    "AssTitleFile uses ASS size=CSS size without compensating different font metrics; preview has tracking-wide and px-[4%], ASS has Spacing=0 and no corresponding padding. Lower-third left margins therefore differ by 4% of frame width.",
+    "ASS adds an unconditional 180ms title fade; preview mounts/unmounts title elements with opacity=1, so CSS opacity transition does not provide the equivalent entrance/exit fade (code-review discrepancy, not separately measured).",
+    "DissolveBackdrop renders raw outgoing media without its filters/opacity/look, unlike the outgoing export layer; filtered-outgoing parity is an untested follow-up edge case."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_transition_titles.py",
+    "/app/tests/ui_transition_title_review.py",
+    "/app/tests/cleanup_transition_title_review.py",
+    "/app/test_reports/iteration_10.json"
+  ],
+  "success_rate": {
+    "backend": "91% (10/11 pytest checks)",
+    "frontend": "Core workflows pass; 2 requirement defects found (not percentage-scored)"
+  },
+  "seed_data_creation": "Created only TEST_transition_title_review (83574443-5567-41b7-b646-ce1f073ab8d7), deterministic TEST_red/blue media, four titles, fire/smoke and two exports. Deleted project by its exact returned ID; DELETE 204 then GET 404. Existing export regression projects cleaned by their fixture. No existing user projects edited.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Public URL is in frontend/.env; credentials read from memory/test_credentials.md. Run pytest backend/tests/test_transition_titles.py tests/api/test_export_api.py with REACT_APP_BACKEND_URL set. For UI retain fixture with KEEP_TEST_PROJECT=1, then clean using tests/cleanup_transition_title_review.py. Browser automation tool scripts were executed successfully; optional local ui_transition_title_review.py could not run because local Python lacks playwright (browser-tool environment works). No frontend pageerrors or error messages; known WebSocket 403 remains out of scope. Playback sampled 369 animation frames over 7s, reached 06:00 paused, dissolve backdrop present for 64 frames and held at source 2.96s. Paused seek has transition:none and no drift. Playhead interpolation works overall, but max measured single-frame jump was 11.77px; no broad performance guarantee on complex timelines.",
+  "flaky_tests": [
+    "Initial run got font 502 and auth-dependent skips immediately after creating a backend test file triggered WatchFiles restart. One retry after logs/startup settled gave 10 passes and the deterministic dissolve failure. Not a persistent auth/font defect."
+  ],
+  "rca of the issue": "Dissolve: sequential source-over alpha fades against black double-attenuate outgoing contribution. Overlay exit: visibility is removed before opacity transition completes. Title mismatch: CSS and libass font metrics/layout contracts differ despite using the same font file; browser-only padding/letter spacing further shifts sizing and lower-third x-position."
+}
