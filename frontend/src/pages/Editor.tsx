@@ -103,6 +103,18 @@ export default function Editor() {
       .flatMap((t) => t.clips)
       .find((c) => c.videoId && ms >= c.startMs && ms < c.startMs + c.durationMs);
     if (!hit || !hit.videoId) {
+      // End of timeline: hold the last frame of the final clip instead of showing an empty gap.
+      const last = ms >= timeline.durationMs - 1 ? timeline.tracks.filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted)
+        .flatMap((t) => t.clips).filter((c) => c.videoId && c.startMs + c.durationMs >= timeline.durationMs - 1)[0] : undefined;
+      if (last?.videoId) {
+        setGapPlaying(false);
+        const endMs = last.startMs + last.durationMs;
+        setPlayheadMs(endMs);
+        setPreview({ mediaId: last.videoId, mode: "timeline", offsetMs: last.startMs - last.sourceInMs, clipStartMs: last.startMs, sourceInMs: last.sourceInMs,
+          speed: last.speed || 1, title: `End · ${last.videoName}`, endMs: endMs + 1,
+          seek: { sec: (last.sourceInMs + Math.max(0, last.durationMs - 40) * (last.speed || 1)) / 1000, nonce: Date.now(), play: false } });
+        return;
+      }
       setGapPlaying(play && ms < timeline.durationMs);
       setPreview({ mediaId: null, mode: "timeline", offsetMs: ms, clipStartMs: ms, sourceInMs: 0, speed: 1, title: "Gap — no clip at playhead", endMs: 0, seek: null });
       return;
@@ -285,7 +297,7 @@ export default function Editor() {
         onRedo={data.redo}
         onExport={() => setExportOpen(true)}
       />
-      <AudioBed clips={preview.mode === "timeline" ? audioClips : []} playheadMs={playheadMs} playing={programPlaying && preview.mode === "timeline"} streamUrl={data.streamUrl} />
+      <AudioBed clips={preview.mode === "timeline" ? audioClips : []} playheadMs={playheadMs} playing={(programPlaying || gapPlaying) && preview.mode === "timeline"} streamUrl={data.streamUrl} />
       <ExportDialog open={exportOpen} onOpenChange={setExportOpen} project={project} timelineMs={timeline.durationMs} jobs={data.exports} live={data.socketOpen} onStart={data.startExport} />
       <PanelGroup direction="vertical" className="min-h-0 flex-1">
         <Panel defaultSize={60} minSize={30}>

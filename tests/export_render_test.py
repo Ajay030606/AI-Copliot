@@ -20,8 +20,12 @@ s = requests.Session()
 s.headers["Authorization"] = "Bearer " + s.post(f"{B}/auth/login", json={"email": "demo@copilot.dev", "password": "Demo!2345"}).json()["token"]
 
 
+CREATED = []
+
+
 def project(name, files):
     pid = s.post(f"{B}/projects", json={"name": name, "width": 1280, "height": 720, "frameRate": 30}).json()["id"]
+    CREATED.append(pid)
     ids = {}
     for f, ct in files:
         ids[f] = s.post(f"{B}/projects/{pid}/media", files={"file": (f, open(FX + f, "rb"), ct)}).json()["id"]
@@ -140,5 +144,7 @@ if not st or abs(dur - 12.04) > 0.15:
 for t, path in ((0.1, "/tmp/fx_fade.png"), (2.0, "/tmp/fx_fire.png"), (4.6, "/tmp/fx_glitch.png"), (8.0, "/tmp/fx_smoke.png")):
     subprocess.run([FF, "-y", "-loglevel", "error", "-ss", str(t), "-i", out, "-frames:v", "1", path])
 print("frames: /tmp/fx_fade.png /tmp/fx_fire.png /tmp/fx_glitch.png /tmp/fx_smoke.png")
+for p in CREATED:  # keep the demo account clean (frames above were already extracted)
+    s.delete(f"{B}/projects/{p}")
 print("RESULT", "PASS" if ok else "FAIL")
 sys.exit(0 if ok else 1)

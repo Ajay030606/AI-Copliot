@@ -1,5 +1,5 @@
 import { CheckCircle2, Download, Film, Loader2, PlayCircle, XCircle } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import Modal from "@/components/common/Modal";
 import { api, errorMessage } from "@/lib/api";
@@ -19,6 +19,8 @@ interface Props {
 function JobRow({ job, projectId }: { job: ExportJob; projectId: string }) {
   const pct = Math.round(job.progress * 100);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const playerRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => { if (previewUrl) playerRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [previewUrl]);
   const download = async () => {
     try {
       window.location.href = await api.exportDownloadUrl(projectId, job.id);
@@ -59,6 +61,7 @@ function JobRow({ job, projectId }: { job: ExportJob; projectId: string }) {
           </div>
           {previewUrl && (
             <video data-testid={`export-job-player-${job.id}`} src={previewUrl} controls autoPlay playsInline
+              ref={playerRef}
               className="gs-fade-in mt-2 aspect-video w-full rounded-[3px] border border-gs-line bg-black" />
           )}
         </>
@@ -88,7 +91,7 @@ export default function ExportDialog({ open, onOpenChange, project, timelineMs, 
           (opacity, position) · glitch (clip, V3 range, transition) · black &amp; white · blur · brightness/contrast/saturation · background music with fades.</p>
         <p className="mt-1 leading-relaxed text-gs-faint">Not rendered yet: text titles, glow, reverse. Cross dissolve renders as a dip from black.</p>
       </details>
-      <div className="mt-3 max-h-[380px] space-y-2 overflow-auto">
+      <div className="mt-3 max-h-[min(60vh,560px)] space-y-2 overflow-auto">
         {jobs.map((j) => <JobRow key={j.id} job={j} projectId={project.id} />)}
       </div>
     </Modal>

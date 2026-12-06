@@ -97,7 +97,9 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
   const timelineMode = mode === "timeline";
   const frameScale = size.w > 0 ? (size.w - 24) / 1920 : 0.3;
 
-  useEffect(() => { onPlayingChange?.(playing); }, [playing, onPlayingChange]);
+  // A gap / end of timeline unmounts the <video> without a pause event: reset the play state with it.
+  useEffect(() => { if (!src) { setPlaying(false); playIntent.current = false; } }, [src]);
+  useEffect(() => { onPlayingChange?.(playing && !!src); }, [playing, src, onPlayingChange]);
 
   // Frame-accurate cut detection (timeupdate only fires ~4×/s, which overshoots or misses the end of a file).
   const boundaryRef = useRef({ sec: boundarySec, cb: onBoundary, fired: false });
