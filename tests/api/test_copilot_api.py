@@ -51,8 +51,7 @@ def media(user_a, project):
     _, tok, _ = user_a
     with open(FIXTURE, "rb") as fh:
         r = requests.post(f"{API}/projects/{project['id']}/media", headers=H(tok),
-                          files={"file": ("sample.mp4", fh, "video/mp4")},
-                          data={"durationMs": "6000", "width": "640", "height": "360"})
+                          files={"file": ("sample.mp4", fh, "video/mp4")})
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -108,7 +107,8 @@ def test_project_defaults_and_tracks(user_a, project):
     assert project["width"] == 1920 and project["height"] == 1080 and project["frameRate"] == 30
     r = requests.get(f"{API}/projects/{project['id']}/timeline", headers=H(tok))
     tracks = [(t["name"], t["type"]) for t in r.json()["tracks"]]
-    assert tracks == [("T1", "TEXT"), ("V2", "OVERLAY"), ("V1", "VIDEO"), ("A1", "AUDIO"), ("A2", "AUDIO")]
+    # Step 2 layout: 7 tracks, V3 is the overlay track, V2 secondary video
+    assert tracks == [("T1", "TEXT"), ("V3", "OVERLAY"), ("V2", "VIDEO"), ("V1", "VIDEO"), ("A1", "AUDIO"), ("A2", "AUDIO"), ("A3", "AUDIO")]
 
 
 def test_project_crud_and_isolation(user_a, user_b):
@@ -144,7 +144,7 @@ def test_media_upload_list_stream(user_a, user_b, project, media):
     lst = requests.get(f"{API}/projects/{pid}/media", headers=H(tok)).json()
     assert any(m["id"] == media["id"] for m in lst)
     r = requests.post(f"{API}/projects/{pid}/media", headers=H(tok), files={"file": ("x.txt", b"hello", "text/plain")})
-    assert r.status_code == 400
+    assert r.status_code == 415
     r = requests.post(f"{API}/projects/{pid}/media", headers=H(tokb), files={"file": ("x.mp4", b"abc", "video/mp4")})
     assert r.status_code == 404
     r = requests.get(f"{API}/projects/{pid}/media/{media['id']}/stream-url", headers=H(tok))
@@ -178,13 +178,9 @@ def test_timeline_clips(user_a, project, media):
     assert tl["durationMs"] == 12000
     # audio on video track
     with open(FIXTURE, "rb") as fh:
-        a = requests.post(f"{API}/projects/{pid}/media", headers=H(tok), files={"file": ("a.mp3", fh, "audio/mpeg")}, data={"durationMs": "3000"}).json()
+        a = requests.post(f"{API}/projects/{pid}/media", headers=H(tok), files={"file": ("a.mp3", fh, "audio/mpeg")}).json()
     assert requests.post(f"{API}/projects/{pid}/timeline/clips", json={"trackId": t["V1"]["id"], "videoId": a["id"]}, headers=H(tok)).status_code == 400
     assert requests.post(f"{API}/projects/{pid}/timeline/clips", json={"trackId": t["A1"]["id"], "videoId": a["id"]}, headers=H(tok)).status_code == 201
-    # no duration media
-    with open(FIXTURE, "rb") as fh:
-        nd = requests.post(f"{API}/projects/{pid}/media", headers=H(tok), files={"file": ("nd.mp4", fh, "video/mp4")}).json()
-    assert requests.post(f"{API}/projects/{pid}/timeline/clips", json={"trackId": t["V1"]["id"], "videoId": nd["id"]}, headers=H(tok)).status_code == 400
     # lock / mute
     r = requests.patch(f"{API}/projects/{pid}/timeline/tracks/{t['V1']['id']}", json={"locked": True, "muted": True}, headers=H(tok))
     assert r.status_code == 200 and r.json()["locked"] and r.json()["muted"]
@@ -198,7 +194,6 @@ def test_timeline_clips(user_a, project, media):
     # delete audio media removes its clip
     assert requests.delete(f"{API}/projects/{pid}/media/{a['id']}", headers=H(tok)).status_code == 204
     assert len(_tracks(tok, pid)["A1"]["clips"]) == 0
-    requests.delete(f"{API}/projects/{pid}/media/{nd['id']}", headers=H(tok))
 
 
 # Commands, versions, effects

@@ -15,6 +15,7 @@ interface Props {
   seek: { sec: number; nonce: number; play?: boolean } | null;
   playheadMs: number;
   onProgramSeek: (ms: number) => void;
+  onPlayGap: () => void;
   offsetMs: number;
   fireOpacity: number | null;
   programMs: number;
@@ -38,17 +39,19 @@ function useFit(aspect: number) {
   return { ref, size };
 }
 
-const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, offsetMs, fireOpacity, programMs, playheadMs, onProgramSeek, onTime }, handle) {
+const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor({ src, title, mode, aspect, fps, seek, offsetMs, fireOpacity, programMs, playheadMs, onProgramSeek, onPlayGap, onTime }, handle) {
   const video = useRef<HTMLVideoElement>(null);
   const { ref, size } = useFit(aspect);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
+  const playIntent = useRef(false);
+  const timelineMode = mode === "timeline";
 
   const toggle = () => {
     const v = video.current;
-    if (!v || !src) return;
+    if (!v || !src) { if (timelineMode) onPlayGap(); return; }
     if (v.paused) v.play().catch(() => {}); else v.pause();
   };
   useImperativeHandle(handle, () => ({ toggle }));
@@ -62,6 +65,7 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
   }, [seek, src]);
 
   const step = (frames: number) => {
+    if (timelineMode) { video.current?.pause(); onProgramSeek(Math.max(0, Math.min(programMs, playheadMs + (frames * 1000) / fps))); return; }
     const v = video.current;
     if (!v) return;
     v.pause();
@@ -86,10 +90,10 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
               playsInline
               preload="auto"
               className="h-full w-full object-contain"
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
+              onPlay={() => { setPlaying(true); playIntent.current = true; }}
+              onPause={(e) => { setPlaying(false); if (!e.currentTarget.ended) playIntent.current = false; }}
               onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-              onTimeUpdate={(e) => { setCurrent(e.currentTarget.currentTime); onTime(e.currentTarget.currentTime, !e.currentTarget.paused); }}
+              onTimeUpdate={(e) => { setCurrent(e.currentTarget.currentTime); onTime(e.currentTarget.currentTime, playIntent.current); }}
               onClick={toggle}
             />
           ) : fireOpacity != null ? null : (
@@ -132,14 +136,14 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
       <div className="flex h-10 shrink-0 items-center gap-1 px-3">
         <span data-testid="preview-timecode" className="w-[96px] font-mono text-[12px] text-gs-sage">{timecode(mode === "timeline" ? playheadMs : current * 1000, fps)}</span>
         <div className="mx-auto flex items-center gap-0.5">
-          <Tip label="Go to start"><button data-testid="preview-start-button" className="gs-icon-btn" disabled={!src} onClick={() => { if (video.current) video.current.currentTime = 0; }}><ChevronFirst size={15} /></button></Tip>
-          <Tip label="Previous frame"><button data-testid="preview-prev-frame-button" className="gs-icon-btn" disabled={!src} onClick={() => step(-1)}><StepBack size={14} /></button></Tip>
+          <Tip label="Go to start"><button data-testid="preview-start-button" className="gs-icon-btn" disabled={!src && !timelineMode} onClick={() => { if (timelineMode) { video.current?.pause(); onProgramSeek(0); } else if (video.current) video.current.currentTime = 0; }}><ChevronFirst size={15} /></button></Tip>
+          <Tip label="Previous frame"><button data-testid="preview-prev-frame-button" className="gs-icon-btn" disabled={!src && !timelineMode} onClick={() => step(-1)}><StepBack size={14} /></button></Tip>
           <Tip label="Play / pause (Space)">
-            <button data-testid="preview-play-button" className="gs-icon-btn mx-1 h-8 w-8 border border-gs-line bg-gs-raised" disabled={!src} onClick={toggle} data-playing={playing}>
+            <button data-testid="preview-play-button" className="gs-icon-btn mx-1 h-8 w-8 border border-gs-line bg-gs-raised" disabled={!src && !(timelineMode && programMs > 0)} onClick={toggle} data-playing={playing}>
               {playing ? <Pause size={14} /> : <Play size={14} className="translate-x-[1px]" />}
             </button>
           </Tip>
-          <Tip label="Next frame"><button data-testid="preview-next-frame-button" className="gs-icon-btn" disabled={!src} onClick={() => step(1)}><StepForward size={14} /></button></Tip>
+          <Tip label="Next frame"><button data-testid="preview-next-frame-button" className="gs-icon-btn" disabled={!src && !timelineMode} onClick={() => step(1)}><StepForward size={14} /></button></Tip>
           <Tip label={muted ? "Unmute" : "Mute"}><button data-testid="preview-mute-button" className="gs-icon-btn" disabled={!src} onClick={() => setMuted((m) => !m)}>{muted ? <VolumeX size={14} /> : <Volume2 size={14} />}</button></Tip>
         </div>
         <span data-testid="preview-duration" className="w-[96px] text-right font-mono text-[12px] text-gs-faint">{timecode(mode === "timeline" ? programMs : duration * 1000, fps)}</span>

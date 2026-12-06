@@ -92,6 +92,19 @@ export default function Editor() {
       seek: { sec: (ms - offsetMs) / 1000, nonce: Date.now(), play } });
   }, [timeline]);
 
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (timeline && !startedRef.current) { startedRef.current = true; loadTimelineAt(0); }
+  }, [timeline, loadTimelineAt]);
+
+  const playFromGap = () => {
+    if (!timeline) return;
+    const next = timeline.tracks.filter((t) => (t.type === "VIDEO" || t.type === "OVERLAY") && !t.muted)
+      .flatMap((t) => t.clips).filter((c) => c.videoId && c.startMs >= playheadMs)
+      .sort((a, b) => a.startMs - b.startMs)[0];
+    if (next) loadTimelineAt(next.startMs, true); else toast.message("No video after the playhead");
+  };
+
   const selectMedia = (m: Media) => {
     setSelectedMedia(m);
     setSelectedClipId(null);
@@ -196,6 +209,7 @@ export default function Editor() {
                 programMs={timeline.durationMs}
                 playheadMs={playheadMs}
                 onProgramSeek={(ms) => loadTimelineAt(ms)}
+                onPlayGap={playFromGap}
                 fps={project.frameRate}
                 seek={preview.seek}
                 offsetMs={preview.offsetMs}

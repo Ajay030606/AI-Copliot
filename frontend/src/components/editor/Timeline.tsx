@@ -80,7 +80,7 @@ export default function Timeline({ timeline, media, fps, playheadMs, selectedCli
   };
 
   return (
-    <div data-testid="timeline-panel" className="flex h-full flex-col bg-gs-panel">
+    <div data-testid="timeline-panel" className="flex h-full select-none flex-col bg-gs-panel">
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-gs-line px-2">
         <Tip label="Selection tool"><button data-testid="timeline-tool-select" className="gs-icon-btn" data-active="true"><MousePointer2 size={14} /></button></Tip>
         <Tip label="Split at playhead (S) — selected clip, or every clip under the playhead"><button data-testid="timeline-split-button" className="gs-icon-btn" onClick={onSplit}><Scissors size={14} /></button></Tip>
@@ -207,6 +207,7 @@ function ClipBlock({ clip, track, pxPerSec, selected, sourceMs, snapPoints, onSe
 
   const begin = (e: React.MouseEvent, mode: DragMode) => {
     e.stopPropagation();
+    e.preventDefault();
     if (e.button !== 0) return;
     onSelect(clip);
     if (track.locked) return;

@@ -52,11 +52,14 @@ React + TypeScript frontend · Java 21 / Spring Boot 3.5.3 backend · PostgreSQL
 | GET | /auth/me | current user |
 | GET / POST | /projects | list / create (creates T1, V2, V1, A1, A2 tracks) |
 | GET / PUT / DELETE | /projects/{id} | owner only (others get 404) |
-| GET / POST | /projects/{id}/media | list / multipart upload (video/*, audio/*) |
+| GET / POST | /projects/{id}/media | list / multipart upload: MP4, MOV, WebM (+ MP3/WAV/M4A/AAC/OGG audio), ≤1 GB; server ffprobe metadata + thumbnail; 415 bad type, 400 unreadable |
+| GET | /projects/{id}/media/{mediaId} | media metadata (duration, size, codec, status) |
+| GET | /media/{mediaId}/thumbnail?st=… | signed thumbnail JPEG |
 | DELETE | /projects/{id}/media/{mediaId} | 409 if used on a locked track |
 | GET | /projects/{id}/media/{mediaId}/stream-url | short-lived signed stream URL |
 | GET | /media/{mediaId}/stream?st=… | public w/ signed token · supports HTTP Range |
-| GET | /projects/{id}/timeline | tracks + clips |
+| GET / PUT | /projects/{id}/timeline | get / save full timeline state (validated, undoable) |
+| POST | /projects/{id}/timeline/clips/{clipId}/split | {atMs} non-destructive split |
 | POST | /projects/{id}/timeline/clips | trackId, videoId, startMs? (appends if omitted) |
 | DELETE | /projects/{id}/timeline/clips/{clipId} | 409 on locked track |
 | PATCH | /projects/{id}/timeline/tracks/{trackId} | muted, locked |

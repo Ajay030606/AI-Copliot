@@ -22,6 +22,13 @@ User choices: sign-in now (email + password), real video upload & preview.
 - Clip drag/move/trim with snapping (PATCH clip; overlap → 409).
 - Undo/redo: timeline_operations table with before/after JSONB snapshots (tracks, clips, effects).
 
+## Step 2 — functional workspace (2026-12-06)
+- 7 tracks: T1 Text & Captions, V3 Effects & Overlays, V2 Secondary Video, V1 Main Video, A1 Original Audio, A2 Background Music, A3 Sound Effects (V4 migration upgrades old projects).
+- Upload: extension whitelist (mp4/m4v/mov/webm + audio), 1 GB limit, server-side ffprobe (duration/size/codec), thumbnails, status rows (uploading/processing/failed).
+- Preview: seek bar, program playback across clips (auto-advance), synced playhead.
+- Timeline: cross-track drag (compatible tracks), split at playhead (S / razor), delete, trim, move, undo/redo; PUT timeline state, POST split.
+- Command editor (pre-Step-2 request): merge/append/remove/move/trim/split/delete_range/close_gaps/reorder/duplicate/set_track/fire ops — atomic, undoable.
+
 ## Backlog
 - P0: more AI-driven effects (glitch transition, cinematic grade, glowing text), razor/split tool.
 - P1: server-side ffprobe metadata/thumbnails, export presets, cancel export, cross-track clip dragging.

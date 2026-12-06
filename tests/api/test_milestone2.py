@@ -40,8 +40,7 @@ def _project(tok, name):
 
 def _media(tok, pid):
     with open(FIXTURE, "rb") as fh:
-        r = requests.post(f"{API}/projects/{pid}/media", headers=H(tok), files={"file": ("sample.mp4", fh, "video/mp4")},
-                          data={"durationMs": "6000", "width": "640", "height": "360"})
+        r = requests.post(f"{API}/projects/{pid}/media", headers=H(tok), files={"file": ("sample.mp4", fh, "video/mp4")})
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -88,29 +87,29 @@ def test_ai_fire_commands(tok, proj):
     assert requests.post(f"{API}/projects/{pid}/timeline/clips", json={"trackId": t["V1"]["id"], "videoId": m["id"]}, headers=H(tok)).status_code == 201
     d = _cmd(tok, pid, "Add a fire overlay from 10 to 15 seconds")
     assert d["status"] == "APPLIED"
-    v2 = _tracks(tok, pid)["V2"]["clips"]
+    v2 = _tracks(tok, pid)["V3"]["clips"]
     assert len(v2) == 1
     c = v2[0]
     assert c["startMs"] == 10000 and c["durationMs"] == 5000 and c["effectType"] == "overlay.fire" and c["videoId"] is None
     assert abs(c["opacity"] - 0.85) < 0.02
     d = _cmd(tok, pid, "Reduce the opacity of the fire effect")
     assert d["status"] == "APPLIED"
-    op2 = _tracks(tok, pid)["V2"]["clips"][0]["opacity"]
+    op2 = _tracks(tok, pid)["V3"]["clips"][0]["opacity"]
     assert op2 < 0.85
     d = _cmd(tok, pid, "Add a glitch transition")
     assert d["status"] == "UNSUPPORTED" and d["statusMessage"]
     d = _cmd(tok, pid, "Add a fire overlay from 12 to 14 seconds")
     assert d["status"] == "FAILED" and "overlap" in d["statusMessage"].lower()
-    assert len(_tracks(tok, pid)["V2"]["clips"]) == 1
+    assert len(_tracks(tok, pid)["V3"]["clips"]) == 1
     # history: undo opacity -> 0.85 back
     h = requests.get(f"{API}/projects/{pid}/history", headers=H(tok)).json()
     assert h["canUndo"] and h["undoLabel"].startswith("AI:")
     assert requests.post(f"{API}/projects/{pid}/history/undo", headers=H(tok)).status_code == 200
-    assert abs(_tracks(tok, pid)["V2"]["clips"][0]["opacity"] - 0.85) < 0.02
+    assert abs(_tracks(tok, pid)["V3"]["clips"][0]["opacity"] - 0.85) < 0.02
     assert requests.post(f"{API}/projects/{pid}/history/redo", headers=H(tok)).status_code == 200
-    assert abs(_tracks(tok, pid)["V2"]["clips"][0]["opacity"] - op2) < 0.001
-    # locked V2 -> FAILED
-    v2id = _tracks(tok, pid)["V2"]["id"]
+    assert abs(_tracks(tok, pid)["V3"]["clips"][0]["opacity"] - op2) < 0.001
+    # locked V3 (overlay) -> FAILED
+    v2id = _tracks(tok, pid)["V3"]["id"]
     requests.patch(f"{API}/projects/{pid}/timeline/tracks/{v2id}", json={"locked": True}, headers=H(tok))
     d = _cmd(tok, pid, "Add a fire overlay from 20 to 22 seconds")
     assert d["status"] == "FAILED" and "lock" in d["statusMessage"].lower()
@@ -122,7 +121,7 @@ def test_patch_clip(tok, proj):
     pid, m = proj
     t = _tracks(tok, pid)
     v1 = t["V1"]["clips"][0]
-    fire = t["V2"]["clips"][0]
+    fire = t["V3"]["clips"][0]
     url = f"{API}/projects/{pid}/timeline/clips"
     r = requests.post(url, json={"trackId": t["V1"]["id"], "videoId": m["id"], "startMs": 20000}, headers=H(tok))
     assert r.status_code == 201

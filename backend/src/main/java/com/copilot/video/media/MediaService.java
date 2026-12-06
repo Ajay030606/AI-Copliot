@@ -53,7 +53,7 @@ public class MediaService {
         return toResponse(videos.findByIdAndProject_Id(mediaId, projectId).orElseThrow(() -> ApiException.notFound("Media")));
     }
 
-    @Transactional
+    /** Not transactional: probing/thumbnailing large files must not hold a DB connection. */
     public MediaResponse upload(UUID projectId, UUID userId, MultipartFile file) {
         Project project = projects.getOwned(projectId, userId);
         if (file == null || file.isEmpty()) throw ApiException.badRequest("File is empty");
@@ -86,6 +86,25 @@ public class MediaService {
         }
         v.setStatus("READY");
         return toResponse(videos.save(v));
+    }
+
+    /** Fills in codec/thumbnail for media uploaded before server-side probing existed. */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void backfillLegacyMedia() {
+        Thread.ofVirtual().start(() -> {
+            for (Video v : videos.findAll()) {
+                if (v.getVideoCodec() != null || v.getThumbnailKey() != null || !v.getContentType().startsWith("video/")) continue;
+                Path path = storage.resolve(v.getStorageKey());
+                FfmpegService.Probe probe = ffmpeg.probe(path);
+                if (probe == null) continue;
+                v.setVideoCodec(probe.videoCodec());
+                if (v.getDurationMs() == null) v.setDurationMs(probe.durationMs());
+                if (v.getWidth() == null) { v.setWidth(probe.width()); v.setHeight(probe.height()); }
+                String thumbKey = v.getStorageKey() + ".jpg";
+                if (ffmpeg.thumbnail(path, storage.resolve(thumbKey), probe.durationMs())) v.setThumbnailKey(thumbKey);
+                videos.save(v);
+            }
+        });
     }
 
     @Transactional
