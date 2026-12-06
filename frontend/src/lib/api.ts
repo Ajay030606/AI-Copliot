@@ -40,6 +40,7 @@ export function errorMessage(e: unknown, fallback = "Something went wrong"): str
     const data = e.response?.data as { message?: string } | undefined;
     if (data?.message) return data.message;
     if (!e.response) return "Cannot reach the backend service";
+    if ([502, 503, 504].includes(e.response.status)) return "The server is starting up — please try again in a minute";
   }
   return fallback;
 }
