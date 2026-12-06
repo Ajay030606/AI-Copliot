@@ -17,7 +17,6 @@ import { LAST_PROJECT_KEY } from "@/components/layout/AppShell";
 import type { Clip, EditOperation, Media } from "@/lib/types";
 
 /** Stable function identity that always calls the latest closure (lets memoized panels skip playhead re-renders). */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function useStable<T extends (...args: any[]) => any>(fn: T): T {
   const ref = useRef(fn);
   ref.current = fn;

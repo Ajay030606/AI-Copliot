@@ -206,7 +206,8 @@ const PreviewMonitor = forwardRef<PreviewHandle, Props>(function PreviewMonitor(
           : <span className="ml-auto text-[10.5px] text-gs-faint">Live preview: top video clip + overlays · full mix in Export</span>)}
       </div>
       <div ref={ref} className="relative flex min-h-0 flex-1 items-center justify-center bg-gs-bg p-3">
-        <div className={`relative overflow-hidden bg-black transition-shadow duration-300 ${playing || gapPlaying ? "shadow-[0_0_0_1px_#5f6b5c,0_8px_40px_-12px_rgba(183,199,176,0.35)]" : "shadow-[0_0_0_1px_#30363D]"}`} style={{ width: size.w - 24, height: size.h - 24 }}>
+        {/* isolate: keeps the screen-blended fire/glitch layers' blend group inside this frame instead of the whole page (compositor cost per frame). */}
+        <div data-testid="preview-frame" className={`relative isolate overflow-hidden bg-black transition-shadow duration-300 ${playing || gapPlaying ? "shadow-[0_0_0_1px_#5f6b5c,0_8px_40px_-12px_rgba(183,199,176,0.35)]" : "shadow-[0_0_0_1px_#30363D]"}`} style={{ width: size.w - 24, height: size.h - 24 }}>
           {src ? (
             <>
               {dissolveBackdrop && <DissolveBackdrop src={dissolveBackdrop.src} sec={dissolveBackdrop.sec} />}
