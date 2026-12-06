@@ -63,7 +63,11 @@ React + TypeScript frontend · Java 21 / Spring Boot 3.5.3 backend · PostgreSQL
 | POST | /projects/{id}/timeline/clips | trackId, videoId, startMs? (appends if omitted) |
 | DELETE | /projects/{id}/timeline/clips/{clipId} | 409 on locked track |
 | PATCH | /projects/{id}/timeline/tracks/{trackId} | muted, locked |
-| GET / POST | /projects/{id}/commands | AI (gpt-5.4 via Emergent LLM proxy) interprets → APPLIED / UNSUPPORTED / FAILED |
+| GET / POST | /projects/{id}/commands | {text, selectedClipId?, model?} → AI (Claude Opus 5.5 / Sonnet 5.5 / GPT 6 Luna via Emergent LLM proxy, or `rules`) → validated proposal: PROPOSED / NEEDS_CLARIFICATION / UNSUPPORTED / FAILED. Timeline unchanged. |
+| POST | /projects/{id}/commands/{cid}/approve · /reject | approve = re-validate + apply as one undo step (APPLIED, or FAILED with reason); reject = REJECTED |
+| POST | /projects/{id}/edits | {operations:[EditOperation…], label?} manual edits (effects library / inspector), applied immediately |
+| GET | /ai/models | selectable interpreters + default |
+| GET | /assets/smoke | public · built-in generated smoke loop |
 | GET | /projects/{id}/effects | applied effects (none can be created yet) |
 | GET | /effects/catalog | planned effects (all `available: false`) |
 | GET / POST | /projects/{id}/versions | Save = new version snapshot (JSONB) |
@@ -76,6 +80,22 @@ React + TypeScript frontend · Java 21 / Spring Boot 3.5.3 backend · PostgreSQL
 | WS | /ws/events?token=JWT | live export progress `{type:"export", job}` |
 
 Errors use one shape: `{timestamp, status, error, message, path}`.
+
+## AI editing commands (Contributor 1)
+
+Workflow: command → AI interpretation (JSON only, never executed) → `EditOperation` DTOs (`ai/EditOperation.java`, `OperationType.java`)
+→ alias resolution (`c#`/`m#`/`e#`/`selected` → UUIDs) → validation by dry run in a rolled-back transaction (`EditEngine.dryRun`)
+→ proposal card → user approval → `EditEngine.apply` (one history step) → PostgreSQL. If the AI is unreachable, `RuleBasedParser`
+handles fixed phrasings (labelled “Rule-based fallback”). Ambiguous commands return a clarification question.
+
+Operations: TRIM_START, TRIM_END, TRIM_CLIP, SPLIT_CLIP, MERGE_CLIPS, DELETE_CLIP, DUPLICATE_CLIP, MOVE_CLIP, SET_SPEED, REVERSE_CLIP,
+ADD_EFFECT, UPDATE_EFFECT, REMOVE_EFFECT, ADJUST_COLOR, ADD_TRANSITION, ADD_TEXT, UPDATE_TEXT, ADD_AUDIO, SET_VOLUME, MUTE_ORIGINAL_AUDIO, AUDIO_FADE.
+
+Data model (V5 migration): `timeline_clips.speed / reversed / volume`; effects rows per clip (`effects.effect_type` e.g. `overlay.fire`,
+`overlay.smoke`, `filter.glitch|glow|blur|bw`, `adjust.color`, `transition.fade_in|fade_out|dissolve|glitch`, `text.title`, `audio.fade_in|fade_out`,
+params JSONB). Overlays, timed adjustment layers (V3) and titles (T1) are media-less clips carrying one effect. `editing_commands.proposal / engine`.
+Original uploads are never modified. Browser preview approximates filters/overlays/text/speed/volume; reverse and true dissolve mixing are
+stored for the export renderer (Contributor 2).
 
 ## Functional vs placeholder
 

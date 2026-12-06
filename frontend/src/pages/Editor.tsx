@@ -99,6 +99,16 @@ export default function Editor() {
       seek: { sec: (hit.sourceInMs + (ms - hit.startMs) * (hit.speed || 1)) / 1000, nonce: Date.now(), play } });
   }, [timeline]);
 
+  // Re-sync the program monitor when an edit changes the clip under the playhead (speed, trim, move, delete).
+  useEffect(() => {
+    if (!timeline || preview.mode !== "timeline") return;
+    const c = programClip;
+    const stale = c ? c.videoId !== preview.mediaId || c.startMs !== preview.clipStartMs || c.sourceInMs !== preview.sourceInMs
+      || (c.speed || 1) !== preview.speed || c.startMs + c.durationMs !== preview.endMs : preview.mediaId != null;
+    if (stale) loadTimelineAt(playheadMs, programPlaying);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeline]);
+
   const startedRef = useRef(false);
   useEffect(() => {
     if (timeline && !startedRef.current) { startedRef.current = true; loadTimelineAt(0); }

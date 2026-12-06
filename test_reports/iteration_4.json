@@ -1,0 +1,43 @@
+{
+  "summary": "AI command assistant (propose -> approve/reject), tested end to end against the public URL. Backend: 37 pytest tests run, 36 pass (97%). The LLM was mostly gpt-6-luna; the required commands, guards and follow-ups were rerun with claude-opus-5-5 (15/15 pass), plus one claude-sonnet-5-5 test and the rules engine. All 10 required commands change the timeline correctly after approve. Also passing: propose leaves the timeline unchanged, reject, approving twice returns 409, merge of different sources is refused, speed shifts later clips, follow-ups (fire opacity, 'make it twice as fast'), effects / reverse / duplicate / smoke position / text update / mute / audio fade, clarify and unsupported answers, bad timestamps, V3 and T1 overlaps, locked track, undo/redo of speed+volume+effect, stale proposal -> FAILED, other user -> 403/404, manual /edits valid -> 200 and invalid -> 400, /ai/models. UI started blocked: every POST (including login) returned 403 'Invalid CORS request' because backend/.env CORS_ORIGINS only listed the old preview host. I added the current host and restarted the backend. After that, all requested UI flows pass: model select (4 options), target label, proposal card with operations + Apply/Discard, APPLIED and REJECTED states, clarification question, Effects tab Add buttons, preview data-filter/data-glitch/fire/smoke/text overlays, inspector playback/colour/effect/text controls, timeline badges, toolbar undo/redo, persistence after reload.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "ALL non-GET /api/* from the browser (CORS)", "issue": "CORS_ORIGINS in backend/.env did not include the current preview origin (https://video-copilot-1--19vkpqx5.preview.emergentagent.com), so login and every mutation returned 403 'Invalid CORS request'. FIXED by the testing agent by adding the origin to .env and restarting the backend. It will break again on the next fork or rename. Consider deriving the origin from the env or allowing *.preview.emergentagent.com.", "priority": "CRITICAL (fixed)"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/projects/{pid}/commands (model=rules)", "issue": "'Trim this clip' with no times returns UNSUPPORTED ('does not recognise this phrasing') instead of NEEDS_CLARIFICATION. The AI models correctly ask a question."},
+      {"endpoint": "wss /api/ws/events", "issue": "The WebSocket handshake through the public ingress returns 403 (in the browser and with the python websockets client). The same connection to localhost:8001 opens fine (101). Likely the ingress or Cloudflare, or the query token being dropped. It only affects export progress events (export is out of scope), but it was working in iteration 2."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Editor preview state (pages/Editor.tsx loadTimelineAt)", "issue": "The preview (title, speed, offset) is only recomputed when the playhead moves or a clip is selected, not when the timeline changes. After setting a clip back to 1x, the PROGRAM header still showed 'sample.mp4 · 2×'. After an AI speed or trim edit, the preview can play with the old speed or source offset until the user seeks. Fix: rerun loadTimelineAt(playheadMs) in an effect whenever timeline changes.", "selector": "[data-testid=preview-title]", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Editor right column at 1920x1080", "issues": ["The Inspector and AI Copilot share the column at roughly 50/50. The Inspector shows only about 200 px, so the Effects opacity/intensity sliders and Colour controls need scrolling. The AI command log shows about 2 entries."]},
+      {"screen": "Editor at tablet 768x1024", "issues": ["The toolbar 'Last: Edit: set volume' label runs into 'Not saved yet'.", "Media list names and thumbnails are clipped (names hidden).", "The AI input placeholder is cut off."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/conftest.py", "/app/backend/tests/test_ai_commands.py", "/app/backend/tests/test_ai_commands_edge.py", "/app/tests/ui_setup_ai.py", "/app/test_reports/pytest/ai_commands.xml"],
+  "action_items": [
+    "Make CORS_ORIGINS robust to preview host changes (the current host was added manually to backend/.env)",
+    "Refresh the preview state in Editor.tsx when the timeline changes, not only when the playhead moves",
+    "RuleBasedParser: return a clarify answer for 'Trim this clip' with no times (and similar partial commands)",
+    "Investigate the WebSocket 403 through the public ingress (/api/ws/events)",
+    "Optional: give the AI Copilot and Inspector more vertical room (resizable split or collapsible Inspector) and fix toolbar label overlap at tablet width"
+  ],
+  "critical_code_review_comments": [
+    "EditEngine.java is 1009 lines; split it into per-operation handlers (clip ops, effects, text, audio).",
+    "CommandController.create takes follow-up targets only from the last APPLIED command. A rejected or failed command in between is skipped (fine), but follow-ups after a manual edit still point to the last AI target, which may be unexpected.",
+    "An unknown model id silently falls back to the default model (claude-opus-5-5) instead of returning 400. Acceptable, but the engine field is the only signal."
+  ],
+  "updated_files": ["/app/backend/.env (CORS_ORIGINS: added the current preview origin)", "/app/backend/tests/conftest.py", "/app/backend/tests/test_ai_commands.py", "/app/backend/tests/test_ai_commands_edge.py", "/app/tests/ui_setup_ai.py"],
+  "success_rate": {"backend": "97% (36/37; the 1 failure is the rules-clarify minor issue)", "frontend": "95% (all requested flows work after the CORS fix; 1 medium stale-preview bug)"},
+  "test_credentials": "Fresh TEST_ users are registered per run (test_ai_*@example.com / Passw0rd!x). The demo account was only used for read/login probes.",
+  "seed_data_creation": "Each test creates its own TEST_ai project, deleted at session end. The UI project TEST_UI_AI was deleted. Throwaway test_* user accounts remain (there is no delete-user API).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend/tests && python -m pytest -q test_ai_commands.py test_ai_commands_edge.py -p no:cacheprovider (about 2 min, about 60 LLM calls). Set AI_TEST_MODEL=claude-opus-5-5 to switch models (default gpt-6-luna). UI setup: python3 /app/tests/ui_setup_ai.py prints email/password/pid/c1/c2. Log in through the UI, then open /projects/{pid}. If login shows 'Sign-in failed' with 403, check CORS_ORIGINS in backend/.env.",
+  "rca of the issue": "CORS 403: SecurityConfig builds allowedOriginPatterns from app.cors.allowed-origins (env CORS_ORIGINS). The forked environment's .env still listed the previous preview host 64ab7a64-....preview.emergentagent.com. Browsers send an Origin header on POST, so Spring's CorsFilter rejected every mutation, including /api/auth/login. Mitigation applied: added the current host. Long-term: use a pattern or derive it from the env."
+}

@@ -41,6 +41,10 @@ public class RuleBasedParser {
         ObjectNode op;
         try {
             op = rule(t, raw, c);
+        } catch (ClarifyException e) {
+            out.put("status", "clarify");
+            out.put("question", e.getMessage());
+            return out;
         } catch (RuntimeException e) {
             op = null;
         }
@@ -131,8 +135,10 @@ public class RuleBasedParser {
             if ((m = RANGE.matcher(t)).find()) return op("TRIM_CLIP").put("clip_id", c.clip()).put("source_start", num(m.group(1))).put("source_end", num(m.group(2)));
             if ((m = FIRST_N.matcher(t)).find()) return op("TRIM_START").put("clip_id", c.clip()).put("seconds", num(m.group(1) != null ? m.group(1) : m.group(2)));
             if ((m = LAST_N.matcher(t)).find()) return op("TRIM_END").put("clip_id", c.clip()).put("seconds", num(m.group(1) != null ? m.group(1) : m.group(2)));
-            return null;
+            throw new ClarifyException("How should the clip be trimmed? E.g. \"trim this clip from 5 to 20 seconds\" or \"trim the first 2 seconds\".");
         }
+        if (t.matches(".*\\b(split|cut)\\b.*(clip|it|this|here).*")) throw new ClarifyException("At what time should I split? E.g. \"split the selected clip at 12 seconds\".");
+        if (t.matches(".*\\bmove\\b.*") && !TO.matcher(t).find()) throw new ClarifyException("Where should the clip move to? E.g. \"move this clip to 30 seconds\".");
         if (t.matches(".*\\bmove\\b.*") && (m = TO.matcher(t)).find()) return op("MOVE_CLIP").put("clip_id", c.clip()).put("start_sec", num(m.group(1)));
         if (t.matches(".*\\b(duplicate|copy)\\b.*")) return op("DUPLICATE_CLIP").put("clip_id", c.clip());
         if (t.matches(".*\\breverse\\b.*")) return op("REVERSE_CLIP").put("clip_id", c.clip()).put("reversed", true);

@@ -29,6 +29,13 @@ User choices: sign-in now (email + password), real video upload & preview.
 - Timeline: cross-track drag (compatible tracks), split at playhead (S / razor), delete, trim, move, undo/redo; PUT timeline state, POST split.
 - Command editor (pre-Step-2 request): merge/append/remove/move/trim/split/delete_range/close_gaps/reorder/duplicate/set_track/fire ops — atomic, undoable.
 
+## Contributor 1 — AI editing commands + effects (2026-12-06)
+- Propose → approve workflow (commands API + approve/reject), structured EditOperation DTOs, dry-run validation, clarification questions, rule-based fallback, model picker (Claude Opus 5.5 default, Sonnet 5.5, GPT 6 Luna, Rules).
+- 21 operations (clip edits, effects, transitions, text, audio); follow-ups use selected clip + previous command targets.
+- Effects library with Add buttons; Inspector controls (speed, volume, reverse, colour, effect opacity/intensity/position, text). Smoke asset generated like fire.
+- Preview: CSS filters, glitch animation, fire/smoke overlays with position, titles, fades, playbackRate, clip volume, synced background audio (AudioBed).
+- Tests: iteration_4 — backend 36/37 (rules clarify fixed after), frontend all flows; CORS now allows *.preview.emergentagent.com.
+
 ## Backlog
 - P0: more AI-driven effects (glitch transition, cinematic grade, glowing text), razor/split tool.
 - P1: server-side ffprobe metadata/thumbnails, export presets, cancel export, cross-track clip dragging.
